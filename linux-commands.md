@@ -20,7 +20,7 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
 
 ## Roadmap progress
 
-- [ ] Phase 1: Linux administration
+- [x] Phase 1: Linux administration (done Nov 29, see "Phase 1 recap")
   - [x] Assignment 1: Get to know the machine
   - [x] Assignment 2: Storage
     - [x] Inspect disks (`lsblk`, `df`, LVM)
@@ -39,8 +39,16 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
       - [x] Script, unit file, start, watch the log
       - [x] Crash test: `kill -9`, PID 2204 → 2641, restarted after exactly 5 s
       - [x] Manual stop, enable at boot + reboot, clean up (`Unit heartbeat.service could not be found`)
-  - [ ] Assignment 4: Directories, users and permissions ← next
-  - [ ] Removing packages (`apt remove`, `purge`, `autoremove`)
+  - [x] Assignment 4: Directories, users and permissions
+    - [x] Part 1: filesystem tour, file management (`mkdir`, `cp`, `mv`, `rm`)
+    - [x] Part 2: reading and changing permissions (`ls -l`, `chmod`, `stat`, `umask`)
+    - [x] Part 3: users and groups (`id`, `adduser`, `sudo -iu`, `su`, locking, a practice user)
+    - [x] Part 4: shared `/srv/projects` folder for me + `deploy` (`chown`, setgid, umask lesson). Optional: default ACL.
+  - [x] Assignment 5: Removing packages
+    - [x] Simulate, install and inspect `mc` (`apt install -s`, `dpkg -L`, `dpkg -S`, `apt-mark`)
+    - [x] `remove` → `rc` state → `autoremove` → `purge`
+    - [x] apt history, cache, snaps, getting lost output back from the logs
+    - [x] Real cleanup: `modemmanager` purged with 7 dependencies, 18.9 MB freed
 - [ ] Phase 2: Networking and SSH
 - [ ] Phase 3: Backend infrastructure (Git, Node.js, Nginx, PostgreSQL, MongoDB, Redis, PM2)
 - [ ] Phase 4: Docker and Docker Compose
@@ -1348,6 +1356,914 @@ What Assignment 3 taught me, in one list:
 - Every service's output lands in the journal: `journalctl -u <name>`.
 - A service is just a program plus a small unit file in `/etc/systemd/system/`. Phase 3's Node.js API will get the same treatment: `ExecStart=/usr/bin/node /opt/api/server.js`, `User=`, `Restart=always`, and environment variables via `Environment=` or `EnvironmentFile=`.
 
+### Assignment 4: Directories, users and permissions
+
+Goal: know where things live, move files around safely, read and set permissions, create users and groups, and build a shared project folder that a `deploy` user can work in. Phase 6's automated deployments log in as `deploy`.
+
+#### Part 1: The filesystem tour
+
+Everything hangs off one tree that starts at `/`. There are no drive letters: disks are mounted onto folders (Assignment 2).
+
+| Folder | What lives there | Seen so far |
+|---|---|---|
+| `/etc` | System-wide configuration, as plain text files | `/etc/netplan/`, `/etc/fstab`, `/etc/systemd/system/` |
+| `/home` | One folder per user. `/home/atrocity` = `~` | `~/old-disk-files.txt` |
+| `/root` | The root user's home (not inside `/home`) | |
+| `/usr` | Installed programs and libraries. `/usr/bin` = commands, `/usr/lib` = libraries, `/usr/share` = docs, fonts | `/usr/lib/systemd/system/` |
+| `/usr/local` | Software installed by hand, not by apt | `/usr/local/bin/heartbeat.sh` |
+| `/opt` | Big third-party apps, each in its own folder ("optional") | |
+| `/srv` | Data this machine serves: websites, project files ("service") | Part 4 |
+| `/var` | Data that changes ("variable"): logs, caches, databases | `/var/log`, later `/var/lib/docker` |
+| `/tmp` | Temporary files, wiped at reboot (in RAM on this Ubuntu) | |
+| `/boot` | Kernel and boot loader | `/boot`, `/boot/efi` |
+| `/dev` | Devices shown as files: disks, terminals, `/dev/null` | `/dev/sda`, `/dev/null` |
+| `/proc`, `/sys` | Virtual: live info from the kernel, nothing stored on disk | `/proc/cmdline`, `/sys/class/power_supply` |
+| `/run` | Runtime data in RAM, rebuilt every boot | `/run/systemd/network/` |
+| `/mnt`, `/media` | Mount points: by hand / removable drives | `/mnt/sda2` |
+| `/bin`, `/sbin`, `/lib` | Symlinks into `/usr` on modern Ubuntu | `/lib/systemd/...` |
+
+Where a Node.js app will live, by convention: code in `/srv/<app>` or `/opt/<app>`, config in `/etc/<app>/`, data in `/var/lib/<app>/`, logs in the journal or `/var/log/<app>/`. Every Linux server follows the same layout, so any server feels familiar.
+
+Paths:
+- Absolute: starts at `/`, works from anywhere. `/home/atrocity/practice`.
+- Relative: starts from where I am. `practice/api`.
+- `.` = this folder, `..` = the folder above, `~` = my home, `-` (with `cd`) = the previous folder.
+
+Tour:
+
+```bash
+cd /
+ls -l /                 # note the symlinks: bin -> usr/bin
+ls /etc | wc -l         # how many configs live in /etc
+ls /var/log
+cat /etc/hostname
+cd ~
+pwd
+```
+
+#### Part 1b: Managing files
+
+| Command | What it does |
+|---|---|
+| `mkdir <dir>` | Create a folder. `-p` = create parent folders too, no error if it exists. |
+| `touch <file>` | Create an empty file (or update the date of an existing one). |
+| `echo "text" > <file>` | Write text into a file, replacing what's there. `>>` adds to the end instead. |
+| `cp <src> <dest>` | Copy a file. `-r` = copy a folder with everything in it. |
+| `mv <src> <dest>` | Move, and also rename. There's no separate rename command. |
+| `rm <file>` | Delete a file. Forever: there's no Recycle Bin. |
+| `rm -r <dir>` | Delete a folder and everything in it. |
+| `rm -i` / `rm -ri` | Ask before each delete. Good while learning. |
+| `rmdir <dir>` | Delete a folder only if it's empty. A safe way to remove folders. |
+| `ls -a` | Show hidden files too. A name starting with `.` (like `.env`) is hidden. |
+| `ls -R` / `find <dir>` | List everything inside, all levels down. |
+
+Wildcards (the shell expands them before the command runs):
+- `*` = any characters: `*.js` = every name ending in `.js`
+- `?` = exactly one character
+- `{a,b,c}` = brace expansion, three names: `mkdir {api,frontend}` = `mkdir api frontend`
+
+Practice, in a folder that's safe to wreck:
+
+```bash
+mkdir -p ~/practice/{api,frontend,scripts}
+cd ~/practice
+ls
+touch api/server.js api/.env frontend/index.html
+echo "console.log('hello')" > api/server.js
+cat api/server.js
+ls -la api                      # .env only shows with -a. Also . and ..
+cp api/server.js api/server.backup.js
+cp -r api api-copy
+mv api-copy api-old             # mv = rename
+mv api/server.backup.js scripts/
+find ~/practice                 # everything, with full paths
+rm scripts/server.backup.js
+rm -r api-old
+rmdir frontend                  # fails: "Directory not empty"
+rm -ri frontend                 # asks y/n for each step
+find ~/practice
+```
+
+If `touch api/server.js` says `No such file or directory`: `touch` doesn't create folders, and `api/...` is relative to where I am. Check `pwd` (should be `/home/atrocity/practice`) and `ls` (should show `api`). No spaces inside `{api,frontend,scripts}`. See doubt #13 in [linux-doubts.md](linux-doubts.md).
+
+| Command | What it does |
+|---|---|
+| `pwd` | Print working directory: the folder I'm in right now. Relative paths like `api/server.js` start from here. |
+
+Safe deleting habits:
+- Run `ls` with the exact same pattern first, check the list, then swap `ls` for `rm`.
+- Watch for stray spaces. `rm -rf ~/practice /old` deletes two things. `rm -rf ~ /practice` deletes my whole home folder.
+- Never type `rm -rf` on `/`, `/etc`, `/usr` or `~` itself.
+- `-f` (force) = no questions, no errors. Use it only when sure.
+
+#### Part 2: Reading permissions
+
+```text
+-  rwx  r-x  r-x  1  root  root  102  Nov 24 18:40  heartbeat.sh
+|  |    |    |    |  |     |     |    |             +-- name
+|  |    |    |    |  |     |     |    +-- last modified
+|  |    |    |    |  |     |     +-- size in bytes
+|  |    |    |    |  |     +-- group that owns it
+|  |    |    |    |  +-- user that owns it
+|  |    |    |    +-- number of hard links (ignore for now)
+|  |    |    +-- others: everyone else
+|  |    +-- group: members of the owning group
+|  +-- user: the owner
++-- type: - file, d folder, l symlink
+```
+
+What `r`, `w`, `x` mean:
+
+| | On a file | On a folder |
+|---|---|---|
+| `r` read | Read its contents | List the names inside (`ls`) |
+| `w` write | Change its contents | Create, delete and rename files inside |
+| `x` execute | Run it as a program | Enter it (`cd`) and reach anything inside |
+
+- Deleting a file depends on the folder's `w`, not the file's.
+- Linux checks one set only: if I'm the owner, the user bits. Otherwise, if I'm in the group, the group bits. Otherwise, the others bits.
+- root skips these checks. That's why `sudo` can read the netplan file.
+
+Permissions as numbers: `r` = 4, `w` = 2, `x` = 1. Add them up for each of user, group, others.
+
+| Number | Letters | Typical use |
+|---|---|---|
+| `755` | `rwxr-xr-x` | Programs, folders everyone may enter |
+| `644` | `rw-r--r--` | Normal files and configs |
+| `700` | `rwx------` | Private folders, e.g. `~/.ssh` |
+| `600` | `rw-------` | Secrets: `.env`, SSH keys, the netplan file |
+| `775` / `664` | group can write too | Shared project folders and files |
+| `777` | `rwxrwxrwx` | Everyone can do everything. Almost always a mistake. |
+
+| Command | What it does |
+|---|---|
+| `ls -l <file>` / `ls -ld <dir>` | Permissions of a file / of a folder itself (`-d` = don't list its contents) |
+| `stat <file>` | All metadata: size, type, inode, permissions as number and letters (`Access: (0644/-rw-r--r--)`), owner, and the `Access` / `Modify` / `Change` / `Birth` times. `Modify` = content changed, `Change` = metadata (permissions, owner, name) changed. See doubt #15. |
+| `stat -c '%a %A %U %n' <file>` | Only the fields I pick: number perms, letter perms, owner, name. Handy in scripts. |
+| `chmod u+x <file>` | Add execute for the user (owner). Format: who (`u` user, `g` group, `o` others, `a` all) + how (`+` add, `-` remove, `=` set exactly) + what (`r` `w` `x`). `o` = others, not owner. See doubt #14. |
+| `chmod u=rw,go=r <file>` | Set exactly, with letters: `rw-r--r--` (= `644`). Commas combine changes. |
+| `chmod go-rwx <file>` | Remove everything for group and others |
+| `chmod 600 <file>` | Set exactly, with numbers |
+| `chmod -R ...` | Recursive. Careful: files and folders usually need different bits. |
+| `umask` | The bits removed from every new file and folder (see below) |
+| `echo $PATH` | The folders the shell searches for commands |
+
+umask: new files start from `666` and new folders from `777`, and the umask bits are removed (removed, not subtracted: see doubt #15 for every value).
+- `0002` → files `664` (`rw-rw-r--`), folders `775`. Ubuntu's usual default for normal users. Mine.
+- `0022` → files `644`, folders `755`. Classic default for root and services.
+- `0077` → files `600`, folders `700`. Fully private.
+- `umask 0077` changes it for the current shell only. `umask -S` shows it in letters.
+
+`./script.sh`: the shell only looks for commands in the folders listed in `$PATH`. The current folder isn't one of them, on purpose (a file named `ls` in some folder can't hijack `ls`). So `./` means "the one in this folder". `heartbeat.sh` lived in `/usr/local/bin`, which is in `$PATH`, so it would have run by name alone.
+
+Practice:
+
+```bash
+cd ~/practice
+umask
+ls -l api/.env                  # readable by everyone on this machine: bad for a secrets file
+chmod 600 api/.env
+ls -l api/.env                  # -rw-------
+stat api/.env
+
+echo '#!/bin/bash' > scripts/hello.sh
+echo 'echo "script ran as $(whoami)"' >> scripts/hello.sh
+cat scripts/hello.sh
+./scripts/hello.sh              # Permission denied: no x
+chmod u+x scripts/hello.sh
+./scripts/hello.sh              # script ran as atrocity
+
+chmod u-r api/server.js
+cat api/server.js               # Permission denied, even though I own it
+sudo cat api/server.js          # works: root skips the checks
+chmod u+r api/server.js
+
+chmod u-w api
+touch api/new.js                # Permission denied: can't create in the folder
+rm api/server.js                # also denied: deleting needs the folder's w
+chmod u+w api
+
+mkdir locked
+touch locked/file.txt
+chmod u-x locked
+ls -l locked                    # names show, every detail is "?": r without x
+cd locked                       # Permission denied
+cat locked/file.txt             # Permission denied
+chmod u+x locked
+```
+
+- Single quotes around `'#!/bin/bash'`: in double quotes, bash treats `!` as a history shortcut. Single quotes keep everything literal.
+- `$(whoami)` inside single quotes is written into the file as-is, so it runs later, when the script runs.
+
+My Part 2 results (Nov 28):
+
+`umask` = `0002`. So every new file starts as `664` (`rw-rw-r--`) and every new folder as `775` (`rwxrwxr-x`). Proof, `locked/file.txt` right after `touch`:
+
+```text
+-  rw-  rw-  r--  1  atrocity  atrocity  0  Nov 28 18:50  file.txt
+   u    g    o       owner     group     size (empty, made by touch)
+```
+
+- `api/.env` started exactly like that, `-rw-rw-r--`: others could read it. After `chmod 600` it's `-rw-------`, owner only. Check with `ls -l api/.env`.
+- Why it was still fairly safe before: `ls -ld ~` shows `drwxr-x---`. Others get no `x` on my home folder, so they can't even reach the file. On a server, app folders like `/srv/<app>` are usually `755`, so there `chmod 600` on `.env` is the only thing protecting the secrets. Lock both layers.
+- `ls -l locked` showed full details, so it ran while the folder still had `x` (after `chmod u+x`, or the `u-x` didn't apply). Redo below.
+
+The locked folder, step by step:
+
+```bash
+cd ~/practice
+chmod u-x locked
+ls -ld locked        # drw-rwxr-x: group and others still have x, the owner doesn't
+ls -l locked         # owner is locked out anyway: ? ? ? for every detail
+cd locked            # Permission denied
+chmod u+x locked
+ls -l locked         # full details again
+```
+
+Linux uses only the owner's set for the owner, even when group and others have more. So `drw-rwxr-x` locks out exactly one person: me.
+
+#### Part 3: Users and groups
+
+- Every user has a UID (user ID number) and a primary group, and can be in more groups. Linux checks the numbers, the names are labels.
+- UID `0` = root. `1`–`999` = system users that run services (`systemd-network`, `syslog`, `_apt`). `1000`+ = people. I'm `1000`.
+- On Ubuntu, each user gets a private group with the same name (`atrocity` user, `atrocity` group).
+
+The user database:
+- `/etc/passwd`: one line per user. No passwords, despite the name.
+- `/etc/group`: groups and their members.
+- `/etc/shadow`: password hashes. Only root can read it.
+
+A line from `/etc/passwd`:
+
+```text
+atrocity:x:1000:1000:Full Name,,,:/home/atrocity:/bin/bash
+name    :x:UID :GID :comment     :home          :shell
+```
+
+`x` = the password is in `/etc/shadow`. System users have shell `/usr/sbin/nologin`, so nobody can log in as them.
+
+| Command | What it does |
+|---|---|
+| `whoami` | My username |
+| `id` / `id <user>` | UID, primary group and every group |
+| `groups` | My groups |
+| `getent passwd <user>` | That user's line from the user database |
+| `getent group <group>` | That group's line: `name:x:GID:member1,member2` |
+| `cut -d: -f1,3,7 /etc/passwd` | Name, UID and shell of every user. `-d:` = split on `:`, `-f` = which fields. |
+| `sudo adduser <user>` | Create a user, home folder and private group. Asks for a password and some optional details (Enter skips them). |
+| `sudo adduser --disabled-password <user>` | Same, but no password login at all. Good for accounts like `deploy`, which will use SSH keys (Phase 2). |
+| `sudo addgroup <group>` | Create a group |
+| `sudo adduser <user> <group>` | Add a user to a group (Debian's friendly way) |
+| `sudo usermod -aG <group> <user>` | Same thing. `-a` = append. `-G` without `-a` replaces all groups and can drop me out of `sudo`. |
+| `sudo deluser <user> <group>` | Remove a user from a group |
+| `sudo deluser --remove-home <user>` | Delete a user and their home folder |
+| `sudo passwd <user>` | Set or change a password |
+| `sudo -iu <user>` | Become that user (a full login shell, in their home). `exit` to come back. Uses my password. |
+| `sudo -u <user> <command>` | Run one command as that user |
+| `su - <user>` | Become that user with their password |
+| `sudo -l` | What I'm allowed to run with sudo |
+
+sudo:
+- Members of the `sudo` group can run anything as root. The rule lives in `/etc/sudoers` (`%sudo ALL=(ALL:ALL) ALL`).
+- Edit it only with `sudo visudo`. It checks the syntax before saving, and a broken sudoers file means no sudo for anyone.
+- The `[sudo: authenticate] Password:` prompt is sudo-rs, the Rust rewrite of sudo that Ubuntu switched to in 25.10. Same commands.
+
+Group changes take effect at the next login. After adding myself to a group, `id` won't show it until I log out and back in. `sudo -u <user>` looks the groups up fresh, so it sees changes at once.
+
+`su` vs `sudo`:
+
+| | `su - guest` | `sudo -iu guest` |
+|---|---|---|
+| Whose password | guest's | mine |
+| Who's allowed | Anyone who knows guest's password | Only users the sudoers rules allow (the `sudo` group) |
+| Logged | Login only | Every command, with who ran it |
+| As root | `su -` = become root with root's password. Ubuntu's root has no password, so this fails. | `sudo -i` = root shell with my password |
+
+Ubuntu's choice: root's password is locked, and admins use `sudo`. Nobody shares one root password, and every admin action is traced back to a person.
+
+More account commands:
+
+| Command | What it does |
+|---|---|
+| `ls -l /etc/passwd /etc/shadow` | `passwd` is readable by all (`-rw-r--r--`), `shadow` only by root and group `shadow` (`-rw-r-----`) |
+| `sudo passwd -S <user>` | Password status: `P` = has a password, `L` = locked, `NP` = no password |
+| `sudo passwd -l <user>` | Lock the password. Password logins and `su` stop working. Account and files stay. |
+| `sudo passwd -u <user>` | Unlock |
+| `ls -la /etc/skel` | The template files (`.bashrc`, `.profile`, `.bash_logout`) copied into every new user's home |
+
+- Locking only blocks the password. `sudo -iu <user>` still works, because sudo checks my password, not theirs. And SSH keys (Phase 2) keep working too. To fully block someone, also lock their keys or set shell to `nologin` (`sudo usermod -s /usr/sbin/nologin <user>`).
+- The installer puts the first user in some extra groups. Common ones: `sudo` (admin), `adm` (read system logs, which is why `journalctl` showed everything without `sudo`), `cdrom`, `dip`, `plugdev`, `lxd`, `users`.
+
+Practice, with a throwaway user called `guest`:
+
+1. Who am I?
+
+```bash
+whoami
+id
+getent group sudo                     # who may use sudo
+getent passwd atrocity
+cut -d: -f1,3,7 /etc/passwd | tail -n 15
+ls -l /etc/passwd /etc/shadow
+sudo passwd -S root                   # root  L ...: root's password is locked
+```
+
+2. Create the practice user:
+
+```bash
+sudo adduser guest                    # password twice (invisible), then Enter through name/phone, then Y
+id guest                              # uid=1001(guest) gid=1001(guest) groups=1001(guest)
+getent passwd guest
+ls -ld /home/*                        # every home: drwxr-x--- = private
+ls -la /home/guest                    # Permission denied: it's guest's private folder
+sudo ls -la /home/guest               # root can: .bashrc .profile .bash_logout, copied from /etc/skel
+```
+
+3. Become guest and hit the walls:
+
+```bash
+sudo -iu guest                        # now I'm guest (prompt: guest@atrocity-old-dell:~$)
+whoami
+id
+pwd                                   # /home/guest
+cat /etc/hostname                     # works: public file (644)
+ls /home/atrocity                     # Permission denied
+cat /etc/shadow                       # Permission denied
+sudo ls                               # refused at once: "I'm sorry guest. I'm afraid I can't do that"
+exit                                  # back to atrocity
+journalctl -t sudo -n 10              # the last 10 sudo log lines, including the refusal
+```
+
+4. `su` and locking:
+
+```bash
+su - guest                            # guest's password this time
+exit
+sudo passwd -l guest                  # lock
+sudo passwd -S guest                  # guest L ...
+su - guest                            # Authentication failure
+sudo -iu guest                        # still works: sudo used MY password
+exit
+sudo passwd -u guest                  # unlock
+```
+
+Keep `guest` for now: Part 4 uses it as the outsider who must be refused. It gets deleted at the end of Part 4.
+
+My Part 3 results, step 1 (Nov 28):
+
+```text
+uid=1000(atrocity) gid=1000(atrocity) groups=1000(atrocity),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users),101(lxd)
+atrocity:x:1000:1000:Atrocity:/home/atrocity:/bin/bash
+sudo:x:27:atrocity
+-rw-r--r-- 1 root root   1746 Nov 20 19:06 /etc/passwd
+-rw-r----- 1 root shadow  946 Nov 20 19:15 /etc/shadow
+root L 2026-08-26 0 99999 7 -1
+```
+
+My groups:
+
+| GID | Group | Lets me |
+|---|---|---|
+| 1000 | `atrocity` | My private group, only me in it |
+| 4 | `adm` | Read system logs (`/var/log/*`, the full journal) without `sudo` |
+| 24 | `cdrom` | Use a CD/DVD drive |
+| 27 | `sudo` | Run anything as root. `getent group sudo` = only me. |
+| 30 | `dip` | Set up dial-up / PPP connections (historic) |
+| 46 | `plugdev` | Mount removable devices like USB sticks |
+| 100 | `users` | General group for regular users |
+| 101 | `lxd` | Manage LXD containers. Root-equivalent: an `lxd` member can start a container that mounts the host's `/` and change any file. Same story for the `docker` group in Phase 4. Only trusted admins go in these groups. |
+
+`/etc/shadow` is `-rw-r----- root shadow`: root can write, group `shadow` can read (a few login helpers run in that group), others get nothing. `/etc/passwd` is `644`, readable by every user, because programs like `ls` need it to turn UIDs into names.
+
+`passwd -S` fields:
+
+| Field | My root | Meaning |
+|---|---|---|
+| 1 | `root` | User |
+| 2 | `L` | Status: `L` locked, `P` has a usable password, `NP` no password |
+| 3 | `2026-08-26` | Date of the last password change. Probably when the Ubuntu install image was built, not my install day (Nov 20). |
+| 4 | `0` | Minimum days between password changes |
+| 5 | `99999` | Maximum days before a change is forced. 99999 ≈ never. |
+| 6 | `7` | Days of warning before it expires |
+| 7 | `-1` | Days after expiry before the account is disabled. `-1` = never. |
+
+Step 2 results (Nov 29):
+
+```text
+uid=1001(guest) gid=1001(guest) groups=1001(guest),100(users)
+drwxr-x--- 6 atrocity atrocity 4096 Nov 29 18:00 /home/atrocity
+drwxr-x--- 2 guest    guest    4096 Nov 29 18:01 /home/guest
+```
+
+- `guest` = UID 1001 (the next free one after me), private group 1001, plus `users`. adduser on this Ubuntu adds every new person to `users`. Check the setting: `grep -iE "EXTRA_GROUPS|USERS_GID" /etc/adduser.conf`.
+- Both homes are `drwxr-x---` (`750`): owner full, own group read/enter, others nothing. So guest can't look into my home, and I can't look into guest's without `sudo`.
+- The number after the permissions, on a folder = 2 + its subfolders (each folder links to itself as `.`, and each subfolder links back with `..`). `guest` = 2 = no subfolders yet. `atrocity` = 6 = 4 subfolders (like `practice`, `.cache`, `.local`). On a file it's usually 1.
+
+`sudo ls -la /home/guest`:
+
+```text
+total 20
+drwxr-x--- 2 guest guest 4096 Nov 29 18:01 .
+drwxr-xr-x 4 root  root  4096 Nov 29 18:01 ..
+-rw-r--r-- 1 guest guest  220 Nov 29 18:01 .bash_logout
+-rw-r--r-- 1 guest guest 3771 Nov 29 18:01 .bashrc
+-rw-r--r-- 1 guest guest  807 Nov 29 18:01 .profile
+```
+
+- `total 20` = disk space used by the listed entries, in KB. Five entries × one 4 KB block each = 20.
+- `.` = `/home/guest` itself. `..` = `/home`, owned by root, `755`: everyone can see which homes exist, but not go inside them.
+- The three files came from `/etc/skel`, now owned by guest:
+
+| File | Runs when | Does |
+|---|---|---|
+| `.profile` | At login | Sets up the environment (adds `~/bin` to `$PATH` if it exists) and loads `.bashrc` |
+| `.bashrc` | Every new interactive bash shell | Prompt, colours, history size, aliases like `ll` (= `ls -alF`) |
+| `.bash_logout` | At logout | Clears the screen on the console, so the next person can't read it |
+
+Add something to everyone's future home: put it in `/etc/skel` before creating the user. Existing users aren't affected.
+
+Step 3 results (Nov 29), as guest:
+
+| Command | Result | Why |
+|---|---|---|
+| `whoami`, `pwd` | `guest`, `/home/guest` | `sudo -iu` = a full login as guest, starting in guest's home |
+| `cat /etc/hostname` | `atrocity-old-dell` | Public file, `644` |
+| `ls /home/atrocity/` | `cannot open directory ... Permission denied` | My home is `750`: others get no `r` or `x` |
+| `cat /etc/shadow` | `Permission denied` | `640 root shadow`: guest is neither |
+| `sudo ls` | `sudo: I'm sorry guest. I'm afraid I can't do that` | No sudoers rule for guest |
+
+- The refusal is sudo-rs's version of classic sudo's `guest is not in the sudoers file. This incident will be reported.` The wording is HAL 9000's line from *2001: A Space Odyssey* ("I'm sorry, Dave...").
+- No password was asked first: sudo-rs checked the rules, found nothing for guest, and refused straight away.
+
+Reading the sudo log:
+
+```text
+sudo[2311]: pam_unix(sudo:session): session opened for user root(uid=0) by atrocity(uid=1000)
+sudo[2311]: atrocity : TTY=/dev/tty1 ; PWD=/home/atrocity ; USER=root ; COMMAND=/usr/bin/ls -la /home/guest
+sudo[2311]: pam_unix(sudo:session): session closed for user root
+sudo[2324]: atrocity : TTY=/dev/tty1 ; PWD=/home/atrocity ; USER=guest ; COMMAND=/usr/bin/bash
+sudo[2324]: pam_unix(sudo-i:session): session closed for user guest
+```
+
+| Part | Meaning |
+|---|---|
+| `atrocity :` | Who ran sudo |
+| `TTY=/dev/tty1` | Which terminal: tty1 = the Dell's own screen (`Ctrl + Alt + F1`). Over SSH it will say `/dev/pts/0`. |
+| `PWD=/home/atrocity` | The folder they were in |
+| `USER=root` / `USER=guest` | Who the command ran as |
+| `COMMAND=/usr/bin/ls -la /home/guest` | The exact command, with its full path |
+| `pam_unix(...): session opened / closed` | PAM (Pluggable Authentication Modules) is the shared login library used by `sudo`, `su`, `login` and SSH. `sudo-i` = the session from `sudo -i`. |
+
+- Every sudo command is recorded: who, where, as whom, what. That's the audit trail admins rely on, and the reason Ubuntu uses sudo instead of a shared root password.
+- `sudo -iu guest` shows up as `COMMAND=/usr/bin/bash`: becoming a user = starting their shell.
+- The refusal didn't show up in my `grep -i sudo` output. sudo-rs logs denied attempts too, by default, so it was probably scrolled off the screen or missed. The console has no scrollback, so output should end in `| tail`, `| less`, or use `journalctl -n`. Check: `journalctl -t sudo --since today | grep -i guest`. `-t sudo` = only lines whose identifier is `sudo`.
+
+Source: [sudoers-rs man page](https://manpages.ubuntu.com/manpages/resolute/man5/sudoers-rs.5.html) (logs successful and unsuccessful attempts to syslog).
+
+Step 4 results (Nov 29), locking:
+
+| Command | Result |
+|---|---|
+| `sudo passwd -l guest` | `passwd: password changed.` |
+| `sudo passwd -S guest` | `guest L 2026-11-29 0 99999 7 -1`: locked. Last change = today, when adduser set it. |
+| `su - guest` (correct password) | `su: Authentication failure` |
+| `sudo -iu guest` | Worked: sudo checked my password, not guest's |
+| `sudo passwd -u guest` | `passwd: password changed.` = unlocked |
+
+- How locking works: `passwd -l` puts a `!` in front of the password hash in `/etc/shadow`. A hash starting with `!` can never match, so every password fails, even the right one. `-u` removes the `!`. The password itself never changes, despite the "password changed" message.
+- Peek without printing the whole hash: `sudo getent shadow guest | cut -c1-10`. Locked starts `guest:!$y$`, unlocked `guest:$y$`. `$y$` = yescrypt, the hashing method Ubuntu uses.
+- Real use: someone leaves the team. Lock first (instant, reversible, files kept), delete later.
+- Locking isn't a full block: root, sudo and SSH keys still get in. Full block = lock + `sudo usermod -s /usr/sbin/nologin <user>` + remove their SSH keys.
+
+Part 3 done.
+
+`cut` mistake: I typed `cut -d: f1,3,4`. Missing the `-` before `f`, so `cut` read `f1,3,4` as a file name and complained it had no `-f`, `-c` or `-b`. Correct: `cut -d: -f1,3,7 /etc/passwd | tail -n 15`. Field 4 would be the GID, field 7 the shell.
+
+#### Part 4: A shared project folder
+
+Goal: `/srv/projects`, where I and `deploy` can both create and edit files, and nobody else can.
+
+```bash
+sudo addgroup devs
+sudo adduser --disabled-password deploy      # Enter through the questions
+sudo adduser atrocity devs
+sudo adduser deploy devs
+getent group devs                            # devs:x:<GID>:atrocity,deploy
+sudo passwd -S deploy                        # L: --disabled-password = locked from day one
+sudo mkdir -p /srv/projects
+sudo chown root:devs /srv/projects
+sudo chmod 2775 /srv/projects
+ls -ld /srv/projects                         # drwxrwsr-x root devs
+```
+
+| Command | What it does |
+|---|---|
+| `sudo chown <user> <file>` | Change the owner. Only root can. |
+| `sudo chown <user>:<group> <file>` | Change owner and group |
+| `sudo chown :<group> <file>` / `chgrp <group> <file>` | Change the group only. Without sudo, only to a group I'm in. |
+| `chown -R` | Recursive. Double-check the path first. |
+
+The `s` in `drwxrwsr-x` is the setgid bit (the `2` in `2775`). On a folder, every new file inside gets the folder's group (`devs`) instead of the creator's own group. Without it, my files would belong to group `atrocity` and `deploy` couldn't edit them. New subfolders inherit the bit too.
+
+The other special bits:
+
+| Bit | Number | Seen as | Effect | Example |
+|---|---|---|---|---|
+| setuid | `4` | `rws` in user | A program runs as its owner, not as whoever starts it | `ls -l /usr/bin/passwd`: changing my password writes to root-only `/etc/shadow` |
+| setgid | `2` | `rws` in group | On a folder: new files get the folder's group | `/srv/projects` |
+| sticky | `1` | `t` at the end | In a shared folder, only a file's owner can delete it | `ls -ld /tmp` = `drwxrwxrwt` |
+
+Test it:
+
+```bash
+id                                                   # no devs yet: group changes need a new login
+touch /srv/projects/from-atrocity.txt                # Permission denied (I only get the "others" bits)
+exit                                                 # log out, then log back in
+id                                                   # devs is listed now
+touch /srv/projects/from-atrocity.txt                # works
+sudo -u deploy touch /srv/projects/from-deploy.txt
+sudo -u guest touch /srv/projects/from-guest.txt     # Permission denied: guest isn't in devs
+ls -l /srv/projects                                  # both files: group devs, thanks to setgid
+echo "edit" >> /srv/projects/from-deploy.txt         # can I edit deploy's file?
+```
+
+- If `from-deploy.txt` shows `-rw-rw-r--`, the group can write, so my edit works.
+- If it shows `-rw-r--r--`, my edit fails. setgid fixed the group, but deploy's umask (`0022`) removed group write. Fix this file with `sudo chmod g+w /srv/projects/from-deploy.txt`. Long term: the deploy job runs with `umask 0002`, or its systemd unit gets `UMask=0002`.
+- `sudo -u deploy rm /srv/projects/from-atrocity.txt` would work: the folder is group-writable. To let only owners delete their own files, add the sticky bit: `sudo chmod +t /srv/projects` (becomes `3775`, `drwxrwsr-t`).
+
+Clean up the practice user, keep the real setup:
+
+```bash
+sudo deluser --remove-home guest
+id guest                              # no such user
+rm /srv/projects/from-*.txt           # if denied: sudo rm
+```
+
+Keep `deploy`, `devs` and `/srv/projects`. They're used again in Phase 3 (app code) and Phase 6 (deployments). `~/practice` can stay or go (`rm -r ~/practice`).
+
+My Part 4 results (Nov 29):
+
+```text
+groups=...,1002(devs)                        <- after logging in again
+-rw-rw-r-- 1 atrocity devs 0 Nov 29 18:51 from-atrocity.txt
+-rw-r--r-- 1 deploy   devs 0 Nov 29 18:52 from-deploy.txt
+touch: cannot touch '/srv/projects/from-guest.txt': Permission denied
+-bash: /srv/projects/from-deploy.txt: Permission denied     <- my echo >> edit
+rm: remove write-protected regular empty file '/srv/projects/from-deploy.txt'? yes
+id: 'guest': no such user
+```
+
+| Check | Result | Why |
+|---|---|---|
+| Group on both files | `devs` | setgid (`s`) on the folder worked |
+| My file | `rw-rw-r--` | My umask `0002` keeps group write |
+| deploy's file | `rw-r--r--` | `sudo -u` ran `touch` with umask `0022` (sudo's default for the commands it runs), so no group write |
+| Edit deploy's file | Denied | Group `devs` only has `r` on it |
+| guest | Denied | Not in `devs`, so only the "others" bits (`r-x`) apply to the folder |
+| `rm` deploy's file | Asked "write-protected?", then deleted | `rm` warns when the file itself isn't writable for me, but deleting only needs `w` on the folder, which `devs` has. The sticky bit (`chmod +t`) would stop this. |
+
+Lesson: setgid fixes the group, umask decides whether the group can write. A shared folder needs both right.
+
+Fixes for group write, from smallest to most robust:
+
+| Fix | How | Covers |
+|---|---|---|
+| One file | `sudo chmod g+w /srv/projects/<file>` | That file only |
+| One process | `umask 0002` at the top of the deploy script, or `UMask=0002` in its systemd unit | Everything that process creates |
+| The folder (default ACL) | `sudo setfacl -d -m g:devs:rwx /srv/projects` | Every new file and folder inside, whoever creates it, whatever their umask |
+
+Default ACL (optional extra):
+
+ACL = Access Control List: extra permission entries on top of the normal user/group/others. A default ACL on a folder is inherited by everything created inside it, and it replaces the umask there.
+
+```bash
+getfacl --version                                  # if "command not found": sudo apt install acl
+sudo setfacl -d -m g:devs:rwx /srv/projects        # -d = default (inherited), -m = modify, g:devs:rwx = group devs gets rwx
+getfacl /srv/projects                              # "default:group:devs:rwx" lines
+sudo -u deploy touch /srv/projects/test.txt
+ls -l /srv/projects/test.txt                       # -rw-rw-r--+ : the + means "has an ACL"
+getfacl /srv/projects/test.txt
+echo "edit" >> /srv/projects/test.txt              # works now
+rm /srv/projects/test.txt
+```
+
+- New files still get no `x`: `touch` asks for `666`, and the ACL can only allow what the program asked for.
+- Undo: `sudo setfacl -k /srv/projects` (`-k` = remove the default ACL).
+
+Part 4 done. Assignment 4 done.
+
+### Assignment 5: Removing packages
+
+Goal: uninstall software cleanly, know what each kind of removal leaves behind, and never let apt take more than I meant.
+
+#### The four levels
+
+| Command | Program files | Config in `/etc` | Its dependencies | Downloaded `.deb` files |
+|---|---|---|---|---|
+| `sudo apt remove <pkg>` | Removed | Kept | Kept (now "no longer required") | Kept |
+| `sudo apt purge <pkg>` | Removed | Removed | Kept | Kept |
+| `sudo apt autoremove` | | | Removes dependencies nothing needs anymore | |
+| `sudo apt clean` / `autoclean` | | | | Deletes all / only outdated ones from `/var/cache/apt/archives/` |
+
+- `remove` keeps config so a later reinstall picks up where I left off.
+- `purge` = remove + delete the package's config files. It never touches my home folder. Data in `/var/lib/<pkg>/` usually stays too, but some packages delete it in their purge step. Back up first before purging something that holds data, like a database.
+- `sudo apt purge --autoremove <pkg>` = purge plus clean up its leftover dependencies, in one go.
+
+#### Manual vs automatic
+
+apt remembers why each package is installed:
+- manual: I asked for it (`apt install mc`).
+- automatic: it came in as a dependency of something else.
+
+When nothing manual needs an automatic package anymore, it becomes "no longer required", and `autoremove` offers to delete it.
+
+| Command | What it does |
+|---|---|
+| `apt-mark showmanual` | Packages I (or the installer) asked for |
+| `apt-mark showauto <pkg>` | Prints the name if it was installed automatically |
+| `sudo apt-mark manual <pkg>` | Mark as manual, so autoremove never takes it |
+| `sudo apt-mark auto <pkg>` | Mark as automatic |
+| `sudo apt-mark hold <pkg>` | Freeze it: no upgrades until `unhold`. `apt-mark showhold` lists holds. |
+
+#### Package states in `dpkg -l`
+
+```text
+ii  mc   ...   installed
+rc  mc   ...   removed, config files remain
+```
+
+- First letter = what I asked for: `i` install, `r` remove, `p` purge, `h` hold.
+- Second letter = what's actually there: `i` installed, `c` only config files left, `n` not installed.
+
+#### Look before you remove
+
+| Command | What it does |
+|---|---|
+| `apt install -s <pkg>` / `apt remove -s <pkg>` | Simulate (`-s`): print what would happen, change nothing. No `sudo` needed. `Inst` = would install, `Remv` = would remove. |
+| `apt show <pkg>` | Description, size, `Depends`, `Recommends` |
+| `apt-cache rdepends --installed <pkg>` | Reverse dependencies: installed packages that need this one |
+| `dpkg -l <pkg>` | State of a package (`ii`, `rc`, ...) |
+| `dpkg -L <pkg>` | Every file the package installed |
+| `dpkg -S <path>` | Which package a file belongs to, e.g. `dpkg -S /usr/bin/ls` |
+| `apt list '~c'` | All packages in `rc` state (removed, config left). `~c` is an apt pattern. |
+| `apt list '~g'` | "Garbage": what `autoremove` would take right now |
+| `sudo apt purge '~c'` | Purge every `rc` leftover at once |
+
+The trap: meta-packages.
+- A meta-package has no programs of its own, only a list of dependencies. `ubuntu-server` is one: it pulls in `htop`, `tmux`, `vim`, `lvm2` and more.
+- Removing one of its dependencies forces apt to remove `ubuntu-server` too. Then everything it pulled in turns "no longer required", and the next `autoremove` offers to delete a big part of the system.
+- Rule: if a `Remv` list or a "will be REMOVED" list contains `ubuntu-server` (or anything I didn't expect), answer `n`.
+- Example from my own notes: `apt purge dracut-network` would remove `ubuntu-server`.
+- `Do you want to continue? [Y/n]`: the capital `Y` is the default, so a plain `Enter` means yes. Read the list first.
+
+#### Practice: `mc` (Midnight Commander)
+
+`mc` is a two-panel file manager for the terminal. Small, harmless, and it has config files in `/etc/mc/` and a few dependencies, so it shows every level of removal.
+
+1. Look first:
+
+```bash
+apt show mc
+apt install -s mc                 # Inst lines = what would come in. Note the names.
+```
+
+2. Install and inspect:
+
+```bash
+sudo apt install mc
+apt-mark showmanual | grep -x mc  # mc: manual (-x = whole line must match)
+apt-mark showauto mc-data         # mc-data: automatic
+dpkg -l mc mc-data                # ii for both
+dpkg -L mc | wc -l                # how many files it installed
+dpkg -L mc | grep ^/etc           # its config files
+dpkg -S /usr/bin/mc               # mc: /usr/bin/mc
+dpkg -S /usr/bin/ls               # coreutils: /usr/bin/ls
+mc                                # try it: Tab switches panels, arrows move, F10 quits
+```
+
+3. Remove, and see what stays:
+
+```bash
+sudo apt remove mc                # read: "automatically installed and are no longer required: ..."
+dpkg -l mc                        # rc
+which mc                          # nothing: the program is gone
+ls /etc/mc                        # still there: config kept
+apt list '~c'                     # mc is listed
+apt list '~g'                     # its leftover dependencies
+```
+
+4. Clean up the dependencies, then the config:
+
+```bash
+sudo apt autoremove               # read the list, then Y
+sudo apt purge mc
+dpkg -l mc                        # gone (no rc line)
+ls /etc/mc                        # No such file or directory
+```
+
+5. History, cache, snaps:
+
+```bash
+grep -E "^(Start-Date|Commandline)" /var/log/apt/history.log | tail -n 20
+du -sh /var/cache/apt/archives
+sudo apt autoclean
+snap list
+snap list --all
+```
+
+- `/var/log/apt/history.log`: every install, remove and upgrade, with the date and the exact command. Older entries are in `history.log.1.gz` etc. (read with `zless` / `zgrep`).
+- `/var/cache/apt/archives/`: downloaded `.deb` files. The `apt` command deletes them after installing by default, so this is usually small. `autoclean` deletes only outdated ones, `clean` deletes all.
+- Snaps are a separate package system with their own commands: `snap list`, `sudo snap remove <name>`. `snap list --all` shows `disabled` revisions: snap keeps the previous version for rollback. That's why `lsblk` showed two `hwctl` loops (revisions 123 and 131).
+
+#### Getting lost output back from the logs
+
+The Dell's console has no scrollback, but apt and dpkg write everything down.
+
+| Log | What it records |
+|---|---|
+| `/var/log/apt/history.log` | One block per apt command: date, the exact command, who ran it, and the packages per action (`Install:`, `Remove:`, `Purge:`, `Upgrade:`). Auto-installed dependencies are tagged `automatic`. |
+| `/var/log/dpkg.log` | Every state change of every package, one per line: `installed`, `config-files` (= `rc`), `not-installed` |
+| `/var/log/apt/term.log` | The full screen output of each apt run |
+
+```bash
+tail -n 30 /var/log/apt/history.log                      # the last few apt commands
+grep "status.* mc:" /var/log/dpkg.log                    # mc's whole life: installed → config-files → not-installed
+grep -A4 "Commandline: apt autoremove" /var/log/apt/history.log | tail -n 5   # the last autoremove and what it removed
+```
+
+- `history.log`'s `Install:` line for `apt install mc` = the same packages as the `Inst` lines from `apt install -s mc`.
+- `status config-files mc:...` in `dpkg.log` = the moment `mc` was in `rc` state.
+- `grep -A4` = the matching line plus the 4 lines after it.
+- Simulations (`-s`) aren't logged, because nothing happened. Just run them again: they're harmless.
+
+Never lose output in the first place:
+- `script ~/session.log` records everything shown on screen, until `exit`. Read it later with `less ~/session.log`.
+- `<command> | tee ~/out.txt` = show it and save it.
+- `tmux` has its own scrollback (`Ctrl + b`, then `[`).
+- Best fix: SSH from the Acer (Phase 2), where Windows Terminal scrolls and copies.
+
+6. Optional, a real cleanup: the `modemmanager` package (its service is already disabled from Assignment 3).
+
+```bash
+apt-cache rdepends --installed modemmanager    # does anything installed need it?
+apt remove -s modemmanager                     # simulate: which Remv lines?
+```
+
+- Only `Remv modemmanager`: safe. `sudo apt purge --autoremove modemmanager`.
+- Anything else, especially `ubuntu-server`: stop, keep it. Disabled is good enough.
+
+Package name ≠ service name. Package names are all lowercase. The service is `ModemManager`, the package is `modemmanager` (modem + manager, two m's in a row). Find the real package name:
+
+```bash
+dpkg -S /usr/sbin/ModemManager                        # modemmanager: /usr/sbin/ModemManager
+apt list --installed 2>/dev/null | grep -i modem      # search installed packages by part of the name
+apt remove -s modem                                   # then Tab: bash completes package names
+```
+
+- `2>/dev/null` hides apt's warning about not having a stable CLI when its output is piped.
+- Same idea elsewhere: `ssh.service` comes from the package `openssh-server`.
+
+My result (Nov 29):
+
+```text
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+Remv modemmanager [<version>-1ubuntu...]
+```
+
+- Only one `Remv` line, so nothing else depends on it. Safe to purge.
+- `[...]` = the version that would be removed.
+- The warning isn't an error. apt prints it (on stderr) whenever its output goes into a pipe or a file.
+
+`apt` vs `apt-get`:
+
+| | `apt` | `apt-get` / `apt-cache` |
+|---|---|---|
+| Made for | People typing | Scripts |
+| Output | Colours, progress bar, friendlier wording. May change between versions. | Plain, stable format that scripts can rely on |
+| Same actions? | Yes: `install`, `remove`, `purge`, `autoremove`, `update`, `upgrade` | Yes |
+
+- Type `apt` by hand. In scripts (Phase 6 deploy scripts, Dockerfiles in Phase 4) use `apt-get`.
+- No warning: `apt-get -s remove modemmanager | grep ^Remv`.
+- Scripts add `-y` to answer "yes" automatically (`apt-get install -y nginx`). Never type `-y` by hand for `remove`/`purge`/`autoremove`: it skips the one chance to read the list.
+
+Purge it:
+
+```bash
+sudo apt purge --autoremove modemmanager    # read the list before Y
+dpkg -l modemmanager                        # no ii / rc line left
+systemctl status ModemManager               # Unit ModemManager.service could not be found
+apt list '~c'                               # empty = no config leftovers anywhere
+```
+
+The autoremove part should only list modem libraries, probably names with `mbim`, `qmi`, `qrtr`, `mm-glib` and maybe `usb-modeswitch` (for USB 3G/4G dongles). Anything unrelated in the list: answer `n`.
+
+My purge (Nov 29):
+
+```text
+REMOVING:
+  libmbim-utils* libqmi-utils* libtcl8.6* modemmanager* tcl* tcl8.6* usb-modeswitch* usb-modeswitch-data*
+Summary:
+  Upgrading: 0, Installing: 0, Removing: 8, Not Upgrading: 19
+  Freed space: 18.9 MB
+...
+Processing triggers for man-db / dbus / libc-bin
+Purging configuration files for usb-modeswitch ...
+Purging configuration files for modemmanager ...
+```
+
+| Package | What it was |
+|---|---|
+| `modemmanager` | The service itself |
+| `libmbim-utils`, `libqmi-utils` | Command-line tools for the MBIM and QMI modem protocols |
+| `usb-modeswitch`, `usb-modeswitch-data` | Switches USB internet dongles from "fake CD drive" mode into modem mode |
+| `tcl`, `tcl8.6`, `libtcl8.6` | The Tcl scripting language. usb-modeswitch's helper script is written in Tcl, so it came in as a dependency of a dependency. |
+
+- `*` after a name = purge: config files go too.
+- Two phases: first every package is removed, then only the two that had config files (`usb-modeswitch`, `modemmanager`) get "Purging configuration files".
+- Triggers = jobs other packages asked to run after any change: `man-db` rebuilds the manual index, `dbus` reloads its rules (ModemManager had a D-Bus policy), `libc-bin` runs `ldconfig` to refresh the list of shared libraries (a Tcl library was removed).
+- `98942` → `98508` files in the package database = 434 files removed.
+- Not removed: the modem libraries `libmbim-glib`, `libqmi-glib`, `libmm-glib` (if installed). Probably still needed by `fwupd`, the firmware updater, which can update modem firmware. Check: `dpkg -l | grep -E "mbim|qmi|mm-glib"`, then `apt-cache rdepends --installed <name>`.
+- `Not Upgrading: 19`: 19 installed packages have newer versions waiting. Not part of this command. See them with `apt list --upgradable`.
+
+How I got there (two mistakes first):
+
+```text
+apt install sudo apt purge --autoremove modemmanager
+  -> Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied) ... are you root?
+sudo apt install sudo apt purge --autoremove modemmanager
+  -> Unable to locate package purge
+```
+
+See the troubleshooting log. The run that worked was `sudo apt purge --autoremove modemmanager`. Confirm what actually ran: `grep Commandline /var/log/apt/history.log | tail -n 3`.
+
+### Phase 1 recap
+
+Goal was: be comfortable operating Ubuntu without a graphical interface. Done in 5 assignments.
+
+| Topic | Commands I can use now |
+|---|---|
+| Machine info | `cat /etc/os-release`, `lscpu`, `free -h`, `lsblk`, `ip addr`, `top`, `htop`, `upower -b` |
+| Navigation and files | `cd`, `ls -la`, `pwd`, `find`, `mkdir -p`, `cp -r`, `mv`, `rm -ri`, `rmdir`, `less`, `grep`, `wc -l`, `>`, `>>`, `\|` |
+| Storage | `df -h`, `du -sh`, `ncdu`, `mount -o ro`, `umount`, `lvextend -r`, `smartctl`, `/etc/fstab` |
+| Permissions | `ls -l`, `stat`, `chmod` (letters and numbers), `chown`, `umask`, setgid, sticky bit, ACLs |
+| Users and groups | `id`, `adduser`, `deluser`, `addgroup`, `usermod -aG`, `sudo -iu`, `su -`, `passwd -l/-u/-S` |
+| Packages | `apt update/install/remove/purge/autoremove`, `apt -s`, `apt-mark`, `dpkg -l/-L/-S`, apt logs |
+| Services and logs | `systemctl start/stop/enable/disable/status/cat`, unit files, `journalctl -u/-b/-p/-f/-k`, `systemd-analyze` |
+| Editing | `nano`, `vi` basics, backups before every edit (`cp file file.bak`), `diff` |
+
+Real problems solved along the way:
+- Boot ~2 min → ~4 s (Ethernet wait in netplan)
+- apt's network wait timing out (dracut's catch-all network file, a known Ubuntu 26.04 bug)
+- Half the SSD unused (grew `/` from 57 GB to 115 GB)
+- Wi-Fi card AER log spam (diagnosed, hidden from the console)
+
+Changes made to the Dell (so I can rebuild it, or undo them):
+
+| Change | Where | Undo |
+|---|---|---|
+| `/` grown to the full SSD | LVM `ubuntu-vg/ubuntu-lv` | One-way |
+| `enp2s0` removed from netplan | `/etc/netplan/00-installer-config.yaml` (backups `.bak`, `.bak2`) | Restore a backup, `sudo netplan apply` |
+| dracut catch-all masked | `/etc/systemd/network/zzzz-dracut-default.network -> /dev/null` | `sudo rm` it, `sudo networkctl reload` |
+| ModemManager disabled, then purged | package `modemmanager` + 7 dependencies | `sudo apt install modemmanager` |
+| Installed `ncdu`, `smartmontools` | apt | `sudo apt purge <pkg>` |
+| User `deploy` (password locked), group `devs` (me + deploy) | `/etc/passwd`, `/etc/group` | `sudo deluser --remove-home deploy`, `sudo delgroup devs` |
+| Shared folder | `/srv/projects`, `root:devs`, `2775` | `sudo rm -r /srv/projects` |
+| Practice files | `~/practice`, `~/old-disk-files.txt`, `~/old-disk.json` | `rm` |
+
+Habits that stuck:
+- Look before acting: `ls` before `rm`, `-s` before `apt remove`, `cat` before editing.
+- Back up config files before editing, and apply network changes with `netplan try`.
+- Measure instead of guessing: `systemd-analyze`, logs, `networkctl`.
+- Read every list apt shows before pressing `Y`.
+- Keep secrets out of screenshots and the public repo.
+
+### Login messages (MOTD)
+
+The text shown right after logging in is the MOTD (message of the day). Ubuntu builds it at each login from the scripts in `/etc/update-motd.d/`.
+
+```text
+0 updates can be applied immediately.
+Enable ESM Apps to receive additional future security updates.
+See https://ubuntu.com/esm or run: sudo pro status
+3 devices have a firmware upgrade available.
+Run fwupdmgr get-upgrades for more information.
+```
+
+| Line | Meaning |
+|---|---|
+| `0 updates can be applied immediately` | All installed packages are up to date |
+| `Enable ESM Apps ...` | ESM (Expanded Security Maintenance) is part of Ubuntu Pro. It adds security fixes for the extra "universe" packages and extends support past the normal 5 years. Free for personal use on a few machines. Optional. |
+| `3 devices have a firmware upgrade available` | fwupd found newer firmware for 3 parts of the laptop (BIOS, SSD, etc.) on LVFS, the Linux Vendor Firmware Service |
+
+| Command | What it does |
+|---|---|
+| `ls /etc/update-motd.d/` | The scripts that build the login message |
+| `sudo pro status` | Ubuntu Pro / ESM status. Read-only. |
+| `fwupdmgr get-devices` | Firmware fwupd can see, with current versions. Read-only. |
+| `fwupdmgr get-upgrades` | Which devices have newer firmware, and what changed. Read-only. |
+
+Firmware updates rewrite the BIOS or a device's built-in software. A power cut halfway can leave the device dead. Read `get-upgrades` first, and only update with the charger plugged in. Decide together, not now.
+
 ### Kernel messages: the ath10k AER spam
 
 This line keeps printing on the Dell's screen:
@@ -1654,6 +2570,36 @@ Status: solved. Logged in as `atrocity@atrocity-old-dell`.
 - Lesson: look before you act. Use `Tab` to complete paths, so you only ever type names that really exist.
 - Status: solved. My Ethernet config is in `/etc/netplan/00-installer-config.yaml` (the name Ubuntu's server installer, "subiquity", uses).
 
+### `Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)`
+
+- Cause: ran `apt install ...` without `sudo`. Installing and removing changes system files, so only root can.
+- The lock file: apt and dpkg lock `/var/lib/dpkg/lock-frontend` while they work, so two package operations can never run at once and corrupt the database. `13: Permission denied` = I wasn't allowed to even open the lock.
+- Fix: put `sudo` in front.
+- Related, later: `Could not get lock ... It is held by process 1234 (unattended-upgr)` = another apt is already running, often the automatic security updates. Wait a few minutes and try again. Never delete the lock file.
+
+### `Unable to locate package purge`
+
+- Typed: `sudo apt install sudo apt purge --autoremove modemmanager`. Two commands glued together.
+- Cause: everything after `apt install` is read as package names: `sudo`, `apt`, `purge`, `modemmanager`. There's no package called `purge`.
+- Lucky part: apt checks every name before doing anything, so nothing happened. If all the names had existed, it would have tried to install them.
+- Fix: one command per line, exactly as written: `sudo apt purge --autoremove modemmanager`.
+
+### `E: Unable to locate package modemanger`
+
+- Cause: typo. The package is `modemmanager` (modem + manager). "Unable to locate" = no package by that name exists in apt's lists.
+- Also common: using the service name (`ModemManager`) instead of the package name. Package names are lowercase.
+- Fix: find the real name with `dpkg -S /usr/sbin/ModemManager` or `apt list --installed 2>/dev/null | grep -i modem`, or type the start and press `Tab`.
+- For packages that aren't installed yet: `apt search <word>`. If a package that should exist isn't found, run `sudo apt update` first.
+
+### `cut: invalid usage: expects one of -fields (-f), -chars (-c) or -bytes (-b)`
+
+- Typed: `cut -d: f1,3,4 /etc/passwd`.
+- Cause: `f1,3,4` without the `-` isn't an option. `cut` treated it as a file name and found no `-f`, `-c` or `-b`.
+- Fix: `cut -d: -f1,3,7 /etc/passwd`.
+- Lesson: same as `df -ht`. Options start with `-`, and every letter counts.
+- Same family: `journalctl ----since` (4 dashes) gave `unrecognized option '----since'`.
+- The rule: short options = one dash + one letter (`-f`, `-n 10`, and they can be combined: `-hT`). Long options = two dashes + a word (`--since`, `--no-pager`).
+
 ### `df -ht`: "option requires an argument -- 't'"
 
 - Cause: options are case-sensitive. Lowercase `-t` means "only show this filesystem type" and needs a value after it. Capital `-T` adds the Type column.
@@ -1852,6 +2798,15 @@ journalctl -u apt-daily -n 5 --no-pager                         # newest lines: 
 - Bigger fix, not needed now: stop dracut generating the file at all. Add `omit_dracutmodules+=" dyn-netconf "` to a file in `/etc/dracut.conf.d/`, then rebuild the initramfs with `sudo dracut --regenerate-all --force`. That rebuilds the boot image, and a broken initramfs means no boot, so the mask is the safer choice here. Don't `apt purge dracut-network`: it also removes the `ubuntu-server` meta-package.
 - Lesson: when a change has no effect, follow it layer by layer (file → generated config → what the service actually uses). The third layer showed a file I didn't know existed.
 - Status: solved (Nov 23). `enp2s0` removed from netplan, and `/etc/systemd/network/zzzz-dracut-default.network -> /dev/null` masks dracut's catch-all. `enp2s0` is now unmanaged, so the bare wait-online and `apt-daily` no longer wait for it.
+
+### `touch: cannot touch 'api/server.js': No such file or directory`
+
+- Seen: Assignment 4, Part 1b, running `touch api/server.js`.
+- Meaning: `touch` creates files, not folders. There was no `api` folder in the current directory, so the file had nowhere to go.
+- Likely causes: not in `~/practice` (`pwd`), the `mkdir -p ~/practice/{api,frontend,scripts}` step skipped or failed, or spaces inside the braces (which creates junk folders named `{api,`, `frontend,`, `scripts}`).
+- Fix: `pwd` and `ls ~/practice` to see which one. Then `mkdir -p ~/practice/{api,frontend,scripts}` (no spaces), `cd ~/practice`, and retry. Remove any junk folders with `rmdir`, quoting the names.
+- Cause on my Dell: _fill in_
+- Lesson: a relative path depends on `pwd`. When a path "doesn't exist", check where I am first.
 
 ### `ath10k_pci ... AER: Error of this Agent is reported first` keeps printing
 

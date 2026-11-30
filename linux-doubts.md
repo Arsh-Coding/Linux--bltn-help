@@ -18,6 +18,10 @@ Questions I ask while learning, with the answers. Any new command from here also
 | 10 | 2026-11-22 | I opened my old files with `vi file.txt`. How do I list everything on the old disk? | Phase 1 (navigation, vi) |
 | 11 | 2026-11-22 | What's the harm if my Wi-Fi MAC address leaks? | Phase 2 (networking, privacy) |
 | 12 | 2026-11-22 | What does "heartbeat.service: Consumed 1.485s CPU time over 17min wall clock time, 3.4M memory peak" mean? | Phase 1 (services) |
+| 13 | 2026-11-22 | `touch api/server.js`: "No such file or directory" | Phase 1 (files, paths) |
+| 14 | 2026-11-24 | In `chmod u+x`, what does `u` stand for? | Phase 1 (permissions) |
+| 15 | 2026-11-28 | My umask is `0002`. What if it were `0001` or any other number? | Phase 1 (permissions) |
+| 15 | 2026-11-24 | What is `stat`? | Phase 1 (permissions) |
 
 ---
 
@@ -528,3 +532,215 @@ While the service is running, `systemctl status <service>` shows the same number
 journalctl -u heartbeat | grep Consumed     # one receipt per run (each stop or crash)
 journalctl -u heartbeat -n 5                # the lines around it: why it stopped
 ```
+
+---
+
+## 13. `touch api/server.js`: "No such file or directory"
+
+Question: `touch api/server.js` fails with `No such file or directory`. Isn't `touch` supposed to create the file?
+
+Answer: `touch` creates files, but not folders. The error is about the `api/` part: there's no `api` folder where I'm standing, so there's nowhere to put `server.js`.
+
+`api/server.js` is a relative path: it means "the `api` folder inside my current folder". So it only works when two things are true:
+
+1. I'm in `~/practice` (check with `pwd`)
+2. `~/practice/api` exists (check with `ls`)
+
+Usual causes:
+
+| Cause | How to spot it | Fix |
+|---|---|---|
+| Not in `~/practice` (skipped `cd`, or `cd` failed) | `pwd` shows `/home/atrocity` or something else | `cd ~/practice` |
+| `mkdir` step skipped, or failed | `ls ~/practice` shows no `api` (or `~/practice` doesn't exist) | `mkdir -p ~/practice/{api,frontend,scripts}` |
+| Spaces inside the braces: `{api, frontend, scripts}` | `ls ~/practice` shows `{api,`. `ls` in the folder I ran it from shows `frontend,` and `scripts}` | Retype with no spaces, then remove the junk folders with `rmdir` |
+
+Why the spaces break it: the shell splits a command into words at every space, before anything else happens. `{api, frontend, scripts}` turns into three separate words: `{api,`, `frontend,` and `scripts}`. None of them is a complete `{...}`, so there's no brace expansion, and `mkdir` creates three folders with those odd names. `rmdir` is the safe way to remove them, because it refuses to delete anything that isn't empty. Quote the names (`rmdir '{api,'`) so the shell passes them as-is.
+
+Relative vs absolute paths:
+
+- Relative: `api/server.js`. Depends on where I am (`pwd`).
+- Absolute: `~/practice/api/server.js` or `/home/atrocity/practice/api/server.js`. Works from anywhere.
+
+`mkdir -p` can create missing parent folders. `touch` has no such option, so the folder has to exist first.
+
+---
+
+## 14. In `chmod u+x`, what does `u` stand for?
+
+Question: I know `r`, `w`, `x` are read, write, execute. What is `u`?
+
+Answer: `u` = user, meaning the file's owner. A symbolic `chmod` command has three parts: who, how, and what.
+
+```text
+chmod  u   +   x   file
+       │   │   │
+       │   │   └── what: r, w, x
+       │   └────── how:  +, -, =
+       └────────── who:  u, g, o, a
+```
+
+| Part | Letter | Full form | Meaning |
+|---|---|---|---|
+| Who | `u` | user | The owner of the file (first `rwx` set in `ls -l`) |
+| | `g` | group | Members of the file's group (second set) |
+| | `o` | others | Everyone else (third set) |
+| | `a` | all | `u` + `g` + `o` together. Leaving out who usually means all too: `chmod +x file`. |
+| How | `+` | add | Add these permissions, keep the rest |
+| | `-` | remove | Take these away, keep the rest |
+| | `=` | set exactly | Replace that set with exactly these. `o=` = nothing for others. |
+| What | `r` | read | Read a file / list a folder's names |
+| | `w` | write | Change a file / create, delete, rename in a folder |
+| | `x` | execute | Run a file / enter a folder |
+
+Common trap: `o` is others, not owner. The owner is `u`. So `chmod o-r` removes read from everyone else, not from me.
+
+How it lines up with `ls -l`:
+
+```text
+-  rwx   r-x   r--
+   u     g     o
+```
+
+Examples:
+
+```bash
+chmod u+x script.sh       # owner may run it
+chmod g+w notes.txt       # group may edit it
+chmod o-rwx secret.txt    # others get nothing
+chmod go-rwx secret.txt   # group and others get nothing (same as 600 on a rw- file)
+chmod a+r readme.txt      # everyone may read it
+chmod u=rw,go=r file      # exactly rw-r--r-- (= 644)
+chmod u+rwx,g+rx,o= dir   # comma = several changes at once
+```
+
+Symbolic vs numbers: `chmod u+x` changes one thing and leaves the rest alone. `chmod 755` sets everything at once. Use symbols for small tweaks, numbers when I know exactly what I want.
+
+Later letters in the same spot: `s` (setuid/setgid) and `t` (sticky) in Part 4, for example `chmod g+s dir` or `chmod +t dir`.
+
+Source: `man chmod`, section "SYMBOLIC MODES".
+
+---
+
+## 15. What is `stat`?
+
+Question: What does `stat` do?
+
+Answer: `stat` = status. It shows everything the filesystem stores about a file: type, size, permissions, owner, and timestamps. That information is called metadata ("data about the data"). `ls -l` shows a short summary of it. `stat` shows all of it.
+
+Example (`stat api/.env` after `chmod 600`):
+
+```text
+  File: api/.env
+  Size: 0               Blocks: 0          IO Block: 4096   regular empty file
+Device: 252,0   Inode: 1311234     Links: 1
+Access: (0600/-rw-------)  Uid: ( 1000/atrocity)   Gid: ( 1000/atrocity)
+Access: 2026-11-24 19:05:11.000000000 +0530
+Modify: 2026-11-24 19:05:11.000000000 +0530
+Change: 2026-11-24 19:12:40.000000000 +0530
+ Birth: 2026-11-24 19:05:11.000000000 +0530
+```
+
+| Line | Meaning |
+|---|---|
+| `Size` | Content size in bytes (same as `ls -l`) |
+| `Blocks` / `IO Block` | Disk space actually used. `Blocks` counts 512-byte units, `IO Block` is the block size (4096 = 4 KB). Why a tiny file uses 4.0K in `du` (doubt #4). |
+| `regular empty file` | File type: `regular file`, `directory`, `symbolic link`... |
+| `Inode` | The file's ID number on the disk. The name is just a label pointing to it. |
+| `Links` | How many names point to that inode (hard links). Usually 1 for a file. |
+| `Access: (0600/-rw-------)` | Permissions as a number and as letters. The leading `0` is for special bits (setuid, setgid, sticky). Part 4's `chmod 2775` shows up here as `2775`. |
+| `Uid` / `Gid` | Owner and group, with their ID numbers. `1000` = the first user created on the machine. |
+| `Access` (time) | Last read. Ubuntu doesn't update this on every read (`relatime`, to save disk writes), so `cat` may not change it. |
+| `Modify` | Content last changed. This is the date `ls -l` shows. |
+| `Change` | Metadata last changed: permissions, owner, name. Content changes update it too. |
+| `Birth` | When the file was created |
+
+Modify vs Change: `chmod 600` changed the permissions but not the content. So `Change` moved and `Modify` didn't.
+
+Picking only some fields with `-c` (format), handy in scripts:
+
+```bash
+stat -c '%a %A %U %n' api/.env      # 600 -rw------- atrocity api/.env
+```
+
+`%a` = permissions as a number, `%A` = as letters, `%U` = owner name, `%n` = file name.
+
+Seen before: the error `cp: cannot stat '...': No such file or directory`. `cp` runs a stat lookup on the source file first. "cannot stat" means the file wasn't found.
+
+---
+
+## 15. My umask is `0002`. What if it were `0001` or any other number?
+
+Question: `umask` printed `0002`. What would `0001`, or any other value, do?
+
+Answer: umask lists the permission bits to remove from every new file and folder. Each digit removes bits from one set, using the same numbers as `chmod`: `4` = r, `2` = w, `1` = x.
+
+```text
+umask  0     0     0     2
+       │     │     │     └── others: remove w
+       │     │     └──────── group:  remove nothing
+       │     └────────────── user:   remove nothing
+       └──────────────────── special bits (setuid/setgid/sticky): practically always 0
+```
+
+Starting points:
+- New files start at `666` (`rw-rw-rw-`). No `x`, so a new or downloaded file never becomes runnable by accident. That's why `hello.sh` needed `chmod u+x`.
+- New folders start at `777` (`rwxrwxrwx`). Folders need `x` to be entered.
+- Strictly, the program creating the file asks for a mode (usually `666` / `777`), and the kernel removes the umask bits from it.
+
+It's removal, not subtraction. Each digit says which bits to switch off, and a bit that isn't there stays off:
+
+| umask digit | Removes | File (starts `6` = `rw-`) | Folder (starts `7` = `rwx`) |
+|---|---|---|---|
+| `0` | nothing | `6` `rw-` | `7` `rwx` |
+| `1` | x | `6` `rw-` (had no x anyway) | `6` `rw-` |
+| `2` | w | `4` `r--` | `5` `r-x` |
+| `3` | w + x | `4` `r--` | `4` `r--` |
+| `4` | r | `2` `-w-` | `3` `-wx` |
+| `5` | r + x | `2` `-w-` | `2` `-w-` |
+| `6` | r + w | `0` `---` | `1` `--x` |
+| `7` | everything | `0` `---` | `0` `---` |
+
+Example of why it isn't subtraction: umask `0007` on a file. `666 - 007` doesn't work (`6 - 7` is negative). Removing all bits from the others digit gives `660`.
+
+Common umasks:
+
+| umask | New files | New folders | When it's used |
+|---|---|---|---|
+| `0000` | `666` `rw-rw-rw-` | `777` `rwxrwxrwx` | Never on purpose: everyone can change everything |
+| `0001` | `666` `rw-rw-rw-` | `776` `rwxrwxrw-` | Never: others can edit every file, and the folders are odd (others can write but not enter) |
+| `0002` | `664` `rw-rw-r--` | `775` `rwxrwxr-x` | Mine. Good for teamwork in a shared group. |
+| `0007` | `660` `rw-rw----` | `770` `rwxrwx---` | Team work, outsiders get nothing |
+| `0022` | `644` `rw-r--r--` | `755` `rwxr-xr-x` | The classic default: root, most services |
+| `0027` | `640` `rw-r-----` | `750` `rwxr-x---` | Stricter servers |
+| `0077` | `600` `rw-------` | `700` `rwx------` | Fully private: only the owner |
+| `0777` | `000` `---------` | `000` `---------` | Useless: even the owner is locked out (root still gets in) |
+
+So `0001` would be a bad setting: it leaves every new file writable by every user on the machine.
+
+Why mine is `0002`:
+
+```bash
+grep -E "^UMASK|^USERGROUPS_ENAB" /etc/login.defs
+```
+
+Ubuntu sets `UMASK 022` there. With `USERGROUPS_ENAB yes`, a user whose primary group is their own private group (user `atrocity`, group `atrocity`) gets the group digit relaxed to match the owner's: `022` becomes `002`. It's safe because my private group has only me in it.
+
+Try it (affects only the current shell, back to normal at the next login):
+
+```bash
+cd ~/practice
+umask 0077
+touch private.txt
+mkdir private-dir
+ls -ld private.txt private-dir     # -rw------- and drwx------
+umask 0022
+touch classic.txt
+mkdir classic-dir
+ls -ld classic.txt classic-dir     # -rw-r--r-- and drwxr-xr-x
+umask 0002                         # back to my default
+umask -S                           # same thing in letters: u=rwx,g=rwx,o=rx (what's allowed)
+```
+
+Rules to remember:
+- umask only affects new files. Existing files keep their permissions, and `chmod` can always change them afterwards.
+- Permanent for me: a line like `umask 027` in `~/.bashrc`. For a service: `UMask=0002` in its systemd unit (Part 4 and Phase 3).
