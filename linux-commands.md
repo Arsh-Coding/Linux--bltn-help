@@ -3,6 +3,7 @@
 My personal reference while turning an old Dell into a self-hosted development and deployment server.
 Every command I learn goes here with what it does and why I'd use it.
 Questions and answers from my doubt sessions live in [linux-doubts.md](linux-doubts.md).
+Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administration](phase-1-linux-administration.md).
 
 ## My setup
 
@@ -16,7 +17,9 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
 | Dell username | atrocity |
 | Dell hostname | atrocity-old-dell |
 | Dell prompt | `atrocity@atrocity-old-dell:~$` |
-| Dell LAN IP | `192.168.1.8` (Wi-Fi, DHCP, so it can change until reserved in the router) |
+| Dell LAN IP | `192.168.1.8`, reserved in the router since Dec 8 (Static DHCP, by Wi-Fi MAC). History: `.8` → `.11` on Nov 30 → back to `.8`. Lost it? See "Finding the Dell's IP" in Phase 2. |
+| Acer LAN IP | `192.168.1.4` |
+| Log in from the Acer | `ssh dell` (`HostName` in `~/.ssh/config` must match the current IP), or `ssh atrocity@192.168.1.8` |
 
 ## Roadmap progress
 
@@ -49,7 +52,29 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
     - [x] `remove` → `rc` state → `autoremove` → `purge`
     - [x] apt history, cache, snaps, getting lost output back from the logs
     - [x] Real cleanup: `modemmanager` purged with 7 dependencies, 18.9 MB freed
-- [ ] Phase 2: Networking and SSH
+- [ ] Phase 2: Networking and SSH ← in progress
+  - [x] Lesson 1: networking basics, install SSH, first login from the Acer (Nov 30). Left: confirm the fingerprint, install updates.
+  - [x] Lesson 2: SSH keys, `~/.ssh/config`, turn off password login (Dec 7)
+    - [x] Key made and installed, the Dell accepts it (`SHA256:cFDp...0Luk`, no passphrase)
+    - [x] Log in with the key (Dec 7, 20:14: `Accepted publickey ... SHA256:cFDp...0Luk`)
+    - [x] Old key's line (`I9zc...`) removed: `authorized_keys` holds only `cFDp...`
+    - [x] `~/.ssh/config` on the Acer: `ssh dell` works
+    - [x] Password logins off: `Permission denied (publickey).`, server offers only `publickey`
+  - [x] Lesson 3: headless: fixed IP (DHCP reservation), lid close, no monitor (Dec 10)
+    - [x] Part 1: MAC and lease (read-only): permanent MAC (`0`), 24 h lease from the router. `power_save` still to check.
+    - [x] Part 2: reserve `192.168.1.8` in the router (Static DHCP entry #1, no name field). Confirmed by the Part 4 reboot.
+    - [x] Part 3: lid close = ignore (`logind.conf.d` drop-in)
+    - [x] Part 4: reboot with the lid closed, `ssh dell` still works (Dec 10: up 5 min, `.8`, `Lid closed.` and no suspend)
+  - [ ] Lesson 4: networking tools: routes, DNS, ports, TCP vs UDP, public vs private IP ← in progress
+    - [ ] Part 1: troubleshooting ladder (`ping`, `curl -I`)
+    - [ ] Part 2: DNS (`resolvectl`, `getent hosts`, `dig`)
+    - [ ] Part 3: ports (`ss -tulpn`, `nc`, reach port 5000 from the Acer)
+    - [ ] Part 4: public vs private IP, IPv6, CGNAT check
+    - [ ] Part 5: the path (`ip route get`, `ip neigh`, `tracepath`)
+    - [ ] Part 6: HTTP with `curl` (`-I`, `-v`, timings)
+  - [ ] Lesson 5: firewall (UFW)
+  - [ ] Lesson 6: port forwarding and reverse proxies (concepts, safely)
+  - [ ] Lesson 7: reach the Dell from outside home (Tailscale). Needs Lessons 2 and 3 first. See doubt #17.
 - [ ] Phase 3: Backend infrastructure (Git, Node.js, Nginx, PostgreSQL, MongoDB, Redis, PM2)
 - [ ] Phase 4: Docker and Docker Compose
 - [ ] Phase 5: Production deployment (Nginx, HTTPS, UFW, backups)
@@ -311,7 +336,7 @@ How to read my output:
 | `inet 192.168.1.8/24` | `wlp3s0` | IPv4 address. `/24` means the first 3 numbers are the network (`192.168.1.x`), so the LAN has up to 254 devices. Same as subnet mask `255.255.255.0`. |
 | `brd 192.168.1.255` | | Broadcast address: sends to every device on the LAN at once. |
 | `dynamic` + `valid_lft 83197sec` | | The router handed out this IP via DHCP. The lease lasts ~23 hours, then gets renewed. The IP can change. |
-| `inet6 2401:...` `scope global` | | A public IPv6 address. Reachable from the internet unless the router or a firewall blocks it. Don't post it publicly. |
+| `inet6 2401:...` `scope global` | | A public IPv6 address. Reachable from the internet unless the router or a firewall blocks it. Don't post it publicly. On my Dell it's EUI-64 (built from the MAC), so it also carries the MAC (see Phase 2, Lesson 3, Part 1). |
 | `inet6 fe80::...` `scope link` | | Link-local IPv6. Only works on the local network. Every interface gets one. |
 | `mtu 1500` | | Biggest packet size in bytes. 1500 is standard. |
 
@@ -422,7 +447,7 @@ Next tool: `htop` is a friendlier `top` with colours, mouse support and per-core
 | Disk 1: `sdb` | LITEON CV8-8E128, 128 GB SATA **SSD** (`ROTA 0`). Holds Ubuntu. `/` grown to 115G (7.5G used, 102G free). |
 | Disk 2: `sda` | WDC WD10SPZX (WD Blue), 1 TB 2.5" 5400 RPM laptop **HDD** (`ROTA 1`). 3 old Windows NTFS partitions labelled "New Volume", holding ~390 GB of old files. SMART: `PASSED`, 0 bad sectors, 11,263 power-on hours, 28 °C. |
 | Network interface (Ethernet / Wi-Fi) | Wi-Fi `wlp3s0` in use (Qualcomm Atheros card, driver `ath10k_pci`). Ethernet `enp2s0` present, no cable. |
-| LAN IP | `192.168.1.8/24` (DHCP) |
+| LAN IP | `192.168.1.8/24` (DHCP: `.8` → `.11` on Nov 30 → back to `.8`) |
 | Battery health (`capacity`) | 64% of original. Charge limit set to 75–80%. Idle draw ~5 W. |
 
 The `Vulnerabilities:` section of `lscpu` lists known CPU security bugs (Spectre, Meltdown, etc.) and how the kernel works around them. Long lists like this are normal for an 8th-gen Intel chip. Nothing to do for a home lab.
@@ -1162,7 +1187,7 @@ systemctl status ssh.socket
 | `systemctl --failed` | `0 loaded units listed`: nothing has crashed. |
 | ModemManager | Stopped and disabled. `status` shows `inactive (dead)`. (`is-enabled` prints `disabled`, `is-active` prints `inactive`.) |
 | `journalctl -b -p err` | 3 errors: KHO and SGX harmless, the wait-online timeout came from `apt-daily-upgrade` (see troubleshooting log). |
-| `ssh.socket` | Not found: the OpenSSH server isn't installed. First task of Phase 2: `sudo apt install openssh-server`. |
+| `ssh.socket` | Reported "not found". Correction (Nov 30): `openssh-server` was installed all along. `sudo apt install openssh-server` said "already the newest version", and the journal shows `sshd` running on install day (Nov 20). The earlier check was probably a typo in the unit name. |
 
 #### Part 2: Build my own service
 
@@ -1508,7 +1533,7 @@ Permissions as numbers: `r` = 4, `w` = 2, `x` = 1. Add them up for each of user,
 | `umask` | The bits removed from every new file and folder (see below) |
 | `echo $PATH` | The folders the shell searches for commands |
 
-umask: new files start from `666` and new folders from `777`, and the umask bits are removed (removed, not subtracted: see doubt #15 for every value).
+umask: new files start from `666` and new folders from `777`, and the umask bits are removed (removed, not subtracted: see doubt #16 for every value).
 - `0002` → files `664` (`rw-rw-r--`), folders `775`. Ubuntu's usual default for normal users. Mine.
 - `0022` → files `644`, folders `755`. Classic default for root and services.
 - `0077` → files `600`, folders `700`. Fully private.
@@ -2356,13 +2381,665 @@ Undo: `sudo cp /etc/default/grub.bak /etc/default/grub`, `sudo update-grub`, `su
 
 ## Phase 2: Networking and SSH
 
-Not started. Things already found that we'll handle here:
+Goal: run the Dell without a monitor, keyboard or mouse, and manage everything from the Acer.
 
-- [ ] Install the SSH server (`ssh.socket` not found = not installed: `sudo apt install openssh-server`), then log in from the Acer: `ssh atrocity@192.168.1.8`
-- [ ] Give the Dell a fixed IP: reserve `192.168.1.8` for its Wi-Fi MAC address in the router (DHCP reservation)
-- [ ] Stop the laptop sleeping when the lid closes. By default `systemd-logind` suspends on lid close, which takes the server offline. Until then, keep the lid open.
+### Lesson 1: Networking basics and the first SSH login
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Network / LAN | Devices that can talk to each other directly. LAN = Local Area Network: my home Wi-Fi. |
+| Router | The box that joins my LAN to the internet. Also hands out IP addresses (DHCP) and does NAT. |
+| IP address | A device's address on a network. IPv4 looks like `192.168.1.8`. |
+| Subnet, `/24` | Which addresses are "local". `/24` = the first three numbers are the network (`192.168.1.x`), so up to 254 devices. Same as mask `255.255.255.0`. |
+| Gateway | Where a device sends traffic for anything outside the LAN: the router, `192.168.1.1`. |
+| DHCP | The router lends each device an IP for a while (the lease). It can hand out a different one later. |
+| Private IP | Ranges reserved for LANs: `192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`. Not reachable from the internet. |
+| Public IP | The one address the internet sees, given to the router by the ISP. |
+| NAT | Network Address Translation: the router lets all LAN devices share its one public IP. |
+| MAC address / ARP | MAC = the network card's hardware ID. ARP = how a device asks the LAN "who has 192.168.1.8?" and learns the MAC to send to. |
+| Port | A numbered door on a machine. One IP, many services, each listening on its own port (0–65535). |
+| TCP / UDP | TCP = reliable, ordered, connection first (SSH, HTTP). UDP = fire-and-forget, faster, no guarantees (DNS lookups, video calls). |
+| Client / server | Client starts the conversation (the Acer's `ssh`). Server listens and answers (the Dell's `sshd`). |
+| SSH | Secure Shell: an encrypted remote terminal on TCP port 22. Also copies files (`scp`, `sftp`) and runs single commands. |
+
+My home network:
+
+```text
+               Internet
+                   |
+        [Router 192.168.1.1]      gateway, DHCP server, NAT (public IP from the ISP)
+                   |
+        Wi-Fi LAN 192.168.1.0/24
+            |                |
+   Acer 192.168.1.4     Dell 192.168.1.8 (DHCP, moves: .8 → .11 → .8)
+   ssh (client)         sshd (server), TCP port 22
+```
+
+Common ports:
+
+| Port | Protocol | Used by |
+|---|---|---|
+| 22 | TCP | SSH |
+| 53 | UDP (and TCP) | DNS |
+| 80 / 443 | TCP | HTTP / HTTPS |
+| 3000 | TCP | Node.js dev servers (convention) |
+| 5432 | TCP | PostgreSQL |
+| 6379 | TCP | Redis |
+| 27017 | TCP | MongoDB |
+
+#### Step 0: Can the Acer reach the Dell?
+
+Checked from the Acer (Kiro, Nov 29). The Dell didn't answer:
+
+```text
+Acer: IPv4 192.168.1.4, mask 255.255.255.0, gateway 192.168.1.1
+ping 192.168.1.8  ->  Reply from 192.168.1.4: Destination host unreachable.
+arp -a            ->  no entry for 192.168.1.8
+```
+
+- `Reply from 192.168.1.4: Destination host unreachable` = the Acer asked the LAN "who has 192.168.1.8?" (ARP) and nobody answered. It's the Acer reporting, not the Dell.
+- Compare: `Request timed out` = something may exist, but the reply never came back (often a firewall).
+- Likely causes: the Dell is off or asleep (closing the lid suspends it), its DHCP address changed, or the router blocks Wi-Fi devices from talking to each other ("AP/client isolation").
+
+On the Dell:
+
+```bash
+hostname -I                  # current IP. Not 192.168.1.8 anymore? DHCP gave it a new one.
+ip route                     # "default via 192.168.1.1 dev wlp3s0" = the gateway
+ping -c 4 192.168.1.1        # can the Dell reach the router? (-c 4 = 4 pings, then stop)
+ping -c 4 192.168.1.4        # the Acer. May time out: Windows' firewall blocks ping by default.
+```
+
+On the Acer (PowerShell):
+
+```powershell
+ipconfig                     # the Acer's own IP and gateway
+ping 192.168.1.8             # use the Dell's current IP
+arp -a                       # after a successful ping, the Dell's IP is listed
+```
+
+#### Finding the Dell's IP when SSH times out
+
+`ssh: connect to host ... port 22: Connection timed out` = nothing answered at that address. The usual reasons: the Dell got a new IP from DHCP, it's asleep or off, or the Acer isn't on the home Wi-Fi. See doubt #20 in [linux-doubts.md](linux-doubts.md).
+
+Easiest, if I can get to the Dell's screen:
+
+```bash
+hostname -I                  # first address = the current LAN IP
+```
+
+From the Acer, without touching the Dell:
+
+```bash
+ipconfig                     # is the Acer on 192.168.1.x? If not, it's on another network (office, hotspot)
+```
+
+```bash
+# Git Bash: ping every address once, all at the same time, then read the ARP table
+for i in $(seq 1 254); do (ping -n 1 -w 300 192.168.1.$i > /dev/null 2>&1 &); done; sleep 8
+arp -a | grep -i "10-5b-ad"  # the Dell's Wi-Fi MAC starts with 10:5b:ad (Windows writes it with dashes)
+```
+
+```powershell
+ping 192.168.1.8                           # TTL=64 in the reply = Linux. Windows replies with TTL=128.
+Test-NetConnection 192.168.1.8 -Port 22    # TcpTestSucceeded : True = an SSH server is listening there
+```
+
+- The `for` loop: `seq 1 254` = the numbers 1 to 254. Each `ping` runs in the background (`&`), so all 254 finish in about a second instead of minutes. `> /dev/null 2>&1` hides their output. `sleep 8` waits for the stragglers.
+- Why ping first: `arp -a` only lists devices the Acer has talked to recently. The pings make every device on the LAN answer, so they all land in the ARP table.
+- The MAC is the reliable clue. IPs move, but the Wi-Fi card's MAC stays the same. (Phones often use random MACs per network, so they look different.)
+- No commands: the router's admin page (`http://192.168.1.1`) lists connected devices with name, IP and MAC.
+
+Then point `~/.ssh/config` at the new IP: edit the `HostName` line (`notepad $env:USERPROFILE\.ssh\config` in PowerShell). The first login to a new IP asks to confirm the fingerprint again, because `known_hosts` stores keys by address. Same `SHA256:uKb8...rXWE` = same Dell, type `yes`. ssh may also say `This host key is known by the following other names/addresses: ... 192.168.1.11`, which confirms it.
+
+The real fix is a DHCP reservation in the router, so the Dell always gets the same IP (Lesson 3).
+
+#### Step 1: Install the SSH server (Dell)
+
+```bash
+sudo apt update
+sudo apt install openssh-server
+systemctl status ssh.socket          # active (listening)
+systemctl status ssh                 # inactive until someone connects: socket activation
+sudo ss -tlnp | grep ':22'           # who is listening on port 22
+sudo ufw status                      # "inactive" = no firewall in the way (yet)
+ls /etc/ssh/
+```
+
+- Socket activation: systemd itself listens on port 22 (`ssh.socket`) and starts `sshd` only when a connection arrives. That's why `ss` shows the process as `systemd`, not `sshd`.
+- `ss -tlnp`: `-t` TCP, `-l` listening only, `-n` numbers instead of names, `-p` which process (needs `sudo`).
+- Local address column: `0.0.0.0:22` = every IPv4 address on this machine, `[::]:22` = every IPv6 address, `127.0.0.1:22` would mean "only from this machine itself".
+- `/etc/ssh/sshd_config` = the server's settings (`sshd_config.d/` for drop-ins, read first). `ssh_host_*_key` = the server's private identity keys, created at install, root-only. `ssh_host_*_key.pub` = the public halves.
+
+#### Step 2: Note the server's fingerprint (Dell)
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Prints `256 SHA256:<fingerprint> root@atrocity-old-dell (ED25519)`. The fingerprint is a short summary of the server's public host key. Note the first and last few characters.
+
+#### Step 3: First login (Acer)
+
+In PowerShell or Windows Terminal (the OpenSSH client is built into Windows, in `C:\Windows\System32\OpenSSH\`. `ssh -V` shows its version, `Get-Command ssh` shows which `ssh` runs. Git for Windows ships a second, separate `ssh` for Git Bash. Both use the same `C:\Users\ACER\.ssh` folder):
+
+```powershell
+ssh atrocity@192.168.1.8
+```
+
+First time only:
+
+```text
+The authenticity of host '192.168.1.8 (192.168.1.8)' can't be established.
+ED25519 key fingerprint is SHA256:<fingerprint>.
+Are you sure you want to continue connecting (yes/no/[fingerprint])?
+```
+
+- Compare the fingerprint with Step 2. Same = it really is my Dell. Type `yes`.
+- The key is saved in `C:\Users\ACER\.ssh\known_hosts`. From then on, ssh checks it at every login.
+- Why check: a machine pretending to be the Dell (a man-in-the-middle) would have a different key. If the key ever changes, ssh refuses with `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!`. Legit reason (Dell reinstalled): `ssh-keygen -R 192.168.1.8` on the Acer removes the old entry.
+- Then the Dell password (invisible as I type). The prompt becomes `atrocity@atrocity-old-dell:~$`, inside the Acer's window.
+
+In Windows Terminal: select text with the mouse to copy (`Ctrl + C` while selected, or right-click), paste with `Ctrl + V` or right-click. The window scrolls back.
+
+#### Step 4: Look at the session from the Dell's side (inside SSH)
+
+```bash
+w                                     # sessions: tty1 = the Dell's own screen, pts/0 = my SSH session, with FROM and WHAT
+loginctl list-sessions                # systemd-logind's list of sessions, the modern source of truth
+echo $SSH_CONNECTION                  # client IP, client port, server IP, server port
+journalctl -u ssh -n 10 --no-pager    # "Accepted password for atrocity from 192.168.1.4 port <n> ssh2"
+```
+
+- `who` is unreliable on Ubuntu 26.04: it shows user IDs instead of names and can miss SSH sessions. Ubuntu dropped the old `utmp` login file (it can't store dates after 2038), and `who`/`users`/`last` read that file. Use `w` and `loginctl` instead. For login history, if `last` shows nothing, try `wtmpdb last`.
+
+- A TCP connection = 4 numbers: client IP + client port, server IP + server port. The server port is fixed (22). The client picks a random high port (an ephemeral port), different for every connection.
+- `pts` = pseudo-terminal: a terminal that exists in software, used by SSH sessions.
+
+Leaving: `exit` (or `Ctrl + D`). Frozen session (Wi-Fi dropped): press `Enter`, then `~`, then `.` to make the Acer's ssh give up.
+
+#### Step 5 (optional): One command, no login
+
+```powershell
+ssh atrocity@192.168.1.8 "uptime"
+ssh atrocity@192.168.1.8 "df -h /" > dell-disk.txt
+```
+
+The command runs on the Dell, the output arrives on the Acer. The second one saves it to a file on the Acer.
+
+Security for now: SSH accepts any device on my home Wi-Fi that knows my password. Fine on a home LAN for this lesson. Lesson 2 replaces passwords with keys, Lesson 5 adds the firewall. Never forward port 22 on the router to the internet.
+
+#### My Lesson 1 results (Nov 30)
+
+Step 0: the Dell had a new IP.
+
+```text
+hostname -I  ->  192.168.1.11 <public IPv6>
+ip route
+default via 192.168.1.1 dev wlp3s0 proto dhcp src 192.168.1.11 metric 600
+192.168.1.0/24 dev wlp3s0 proto kernel scope link src 192.168.1.11 metric 600
+192.168.1.1 dev wlp3s0 proto dhcp scope link src 192.168.1.11 metric 600
+ping -c 4 192.168.1.1  ->  4 received, 0% packet loss, ~4.5 ms average
+```
+
+- DHCP moved the Dell from `.8` to `.11`. That's why the Acer's ping found nobody at `.8`. Fixed for good in Lesson 3 (DHCP reservation).
+
+Reading `ip route` (the routing table: where each packet goes):
+
+| Route | Meaning |
+|---|---|
+| `default via 192.168.1.1 dev wlp3s0` | Anything not covered by another route goes to the router, over Wi-Fi. This is the way to the internet. |
+| `proto dhcp` | Learned from the router's DHCP reply |
+| `src 192.168.1.11` | The address the Dell sends from |
+| `metric 600` | Priority when two routes compete, lower wins. Netplan gives Wi-Fi 600 and Ethernet 100, so a cable would be preferred. |
+| `192.168.1.0/24 ... proto kernel scope link` | The LAN itself: reachable directly, no gateway needed. Added by the kernel when the IP was assigned. |
+| `192.168.1.1 ... scope link` | A direct route to the router, from DHCP |
+
+Reading `ping`:
+- `icmp_seq=1..4`: ping uses ICMP, a control protocol beside TCP and UDP. Each reply is numbered, so gaps = lost packets.
+- `ttl=64`: Time To Live. Each router a packet passes lowers it by 1, and it's dropped at 0 (stops packets looping forever). 64 is the usual starting value on Linux, so the router answered with 0 hops in between.
+- `time=3.6–6.2 ms`: round trip over Wi-Fi. Wired would be under 1 ms.
+- `rtt min/avg/max/mdev`: round-trip time summary. `mdev` = how much it varies (jitter).
+
+Step 1: `openssh-server` was already installed (`already the newest version`).
+
+```text
+ssh.socket - OpenBSD Secure Shell server socket
+   Loaded: loaded (/usr/lib/systemd/system/ssh.socket; enabled; preset: enabled)
+   Active: active (listening) since Mon 2026-11-30 17:24:12 UTC
+ Triggers: ssh.service
+   Listen: 0.0.0.0:22 (Stream)
+           [::]:22 (Stream)
+```
+
+- `enabled` + `active (listening)` since boot. `Listen: 0.0.0.0:22` and `[::]:22` = every IPv4 and IPv6 address. `Stream` = TCP.
+- `Triggers: ssh.service` = the socket starts the service on the first connection. The journal proves it: `Starting ssh.service` at 20:48:58, then `Accepted password` at 20:49:23.
+
+Step 2: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.` failed with `No such file or directory`: a dot after `.pub` became part of the file name. Redo without it, and compare with what the Acer showed (`SHA256:uKb8...rXWE`). The Acer also prints what it saved: `ssh-keygen -lF 192.168.1.11` in PowerShell.
+
+Step 3: first login worked.
+
+```text
+PS C:\Users\ACER> ssh atrocity@192.168.1.11
+>>
+The authenticity of host '192.168.1.11 (192.168.1.11)' can't be established.
+ED25519 key fingerprint is SHA256:uKb8...rXWE.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added '192.168.1.11' (ED25519) to the list of known hosts.
+```
+
+- `>>` = PowerShell's "continue the line" prompt: it thought the command was unfinished (usually a stray quote, `|` or backtick at the end of a pasted line). The next `Enter` ran it.
+- The login banner is the same MOTD as on the console, plus a system summary: `/` 6.4% of 114 GB used, memory 5%, 61 °C, 184 processes. And `19 updates can be applied immediately. 18 of these updates are standard security updates.`
+
+Step 4:
+
+```text
+echo $SSH_CONNECTION  ->  192.168.1.4 53500 192.168.1.11 22
+sshd-session[4213]: Accepted password for atrocity from 192.168.1.4 port 53500 ssh2
+who  ->  1000 seat0 ... / 1000 tty1 ...      (UIDs instead of names, SSH session missing)
+```
+
+- `192.168.1.4 53500` = the Acer and the random port it picked. `192.168.1.11 22` = the Dell and SSH's port. The journal's `port 53500` matches.
+- `sshd-session`: since OpenSSH 10, each login is handled by a separate `sshd-session` process, while `sshd` only listens.
+- `who`: see the note in Step 4 above. Use `w` and `loginctl list-sessions`.
+
+Next: install the 19 updates (now easy to read over SSH), then Lesson 2.
+
+```bash
+apt list --upgradable
+sudo apt update
+sudo apt upgrade                       # read the list, Y
+ls /var/run/reboot-required 2>/dev/null && cat /var/run/reboot-required.pkgs
+```
+
+- The last line prints which packages need a reboot (usually a new kernel), or nothing if none do. `&&` = only show the list if the file exists.
+- A reboot over SSH ends the session. Reconnect after ~30 s.
+
+### Lesson 2: SSH keys
+
+Goal: log in with a key instead of a password, give the Dell a short name (`ssh dell`), then switch password logins off.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Public-key cryptography | Keys come in pairs. What one key signs, only its partner can verify. One half can be public, the other must stay secret. |
+| Private key | The secret half. Stays on the Acer, never copied, never pasted, never committed to git. `id_ed25519_dell` |
+| Public key | The shareable half, one line of text. Goes to every server I want to log in to. `id_ed25519_dell.pub` |
+| Passphrase | A password that encrypts the private key on disk. A stolen key file is useless without it. Typed on the Acer only, never sent anywhere. |
+| `authorized_keys` | `~/.ssh/authorized_keys` on the server: the public keys allowed to log in as that user, one per line |
+| `known_hosts` | `~/.ssh/known_hosts` on the client: the host keys of servers I've already trusted |
+| Host key / user key | The host key proves the server is the real Dell. The user key proves I'm really me. Two directions, two key pairs. |
+| ssh-agent | A background program that holds unlocked keys in memory, so the passphrase is typed once, not every login |
+| Ed25519 | The modern key type: short, fast, secure. RSA still works but needs 3072+ bits. Use Ed25519. |
+| Fingerprint | A short hash of a public key (`SHA256:...`), for comparing keys by eye |
+
+How a key login works:
+
+1. The Acer says: "log me in as atrocity, with this public key".
+2. The Dell looks for that public key in `/home/atrocity/.ssh/authorized_keys`.
+3. The Dell asks the Acer to sign data that's unique to this one session.
+4. The Acer signs it with the private key (unlocked by the passphrase or the agent).
+5. The Dell checks the signature with the public key. Match = logged in.
+
+The private key never crosses the network, and the signature is useless for any other session. Nothing a server or an eavesdropper sees can be reused. Bots on the internet guess passwords on port 22 all day. Against a key, guessing is hopeless.
+
+The two directions:
+
+| | Proves | Private half lives on | Public half saved in |
+|---|---|---|---|
+| Host key | "This is really the Dell" | Dell, `/etc/ssh/ssh_host_ed25519_key` | Acer, `known_hosts` (added when I typed `yes`) |
+| User key | "This is really atrocity on the Acer" | Acer, `~/.ssh/id_ed25519_dell` | Dell, `~/.ssh/authorized_keys` |
+
+#### What's already on the Acer
+
+Checked from Kiro (Dec 1, read-only, file names only):
+
+```text
+C:\Users\ACER\.ssh
+  id_ed25519        Jan 5 2026   existing private key (probably GitHub or another server)
+  id_ed25519.pub    Jan 5 2026
+  known_hosts       now includes the Dell (192.168.1.11)
+  known_hosts.old   previous version, kept by ssh when it rewrites the file
+ssh-agent service: Stopped, StartType Disabled (the Windows default)
+```
+
+So: don't overwrite `id_ed25519`. A plain `ssh-keygen` offers to replace it, and whatever uses it would stop working. Make a separate key for the Dell with `-f`.
+
+#### Step 1: Create a key for the Dell (Acer, PowerShell)
+
+```powershell
+ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_dell -C "acer-to-dell"
+```
+
+- `-t ed25519`: key type. `-f`: file name, so the existing `id_ed25519` is untouched. `-C`: a label stored in the `.pub` file, so I can tell keys apart later in `authorized_keys`.
+- These commands are PowerShell. The prompt shows which shell is open: `PS C:\Users\ACER>` = PowerShell, `C:\Users\ACER>` = Command Prompt (cmd), `$` = bash. Each writes "my home folder" differently:
+
+| Shell | Home folder | Example |
+|---|---|---|
+| PowerShell | `$env:USERPROFILE` | `$env:USERPROFILE\.ssh\id_ed25519_dell` |
+| cmd | `%USERPROFILE%` | `%USERPROFILE%\.ssh\id_ed25519_dell` |
+| bash (Dell, Git Bash) | `~` or `$HOME` | `~/.ssh/id_ed25519_dell` |
+| Any of them | the full path | `C:\Users\ACER\.ssh\id_ed25519_dell` |
+
+- `USERPROFILE` is the variable's name, not a placeholder: its value is `C:\Users\ACER`. Check: `echo $env:USERPROFILE` (PowerShell) or `echo %USERPROFILE%` (cmd).
+- Environment variable = a named value the system hands to every program (`USERPROFILE`, `PATH`, `HOME`). One that doesn't exist is silently empty, so a typo in the name breaks the path without any warning. List them: `Get-ChildItem env:` (PowerShell), `set` (cmd), `env` (Linux). Phase 3 uses them for app settings (`PORT`, `DATABASE_URL`).
+
+Opening PowerShell on the Acer:
+- `Win + X`, then "Terminal" (or "Windows PowerShell"). Or Start menu, type `powershell`, Enter.
+- Already in cmd? Type `powershell` and press Enter. The prompt changes to `PS ...>` in the same window. `exit` goes back to cmd.
+- "Run as administrator" opens in `C:\Windows\System32`. Admin is only needed for the ssh-agent setup (Step 4). Use a normal window for everything else.
+
+Moving around on Windows (same idea as Linux):
+
+| Task | cmd | PowerShell | Linux |
+|---|---|---|---|
+| Go to a folder | `cd C:\Users\ACER\.ssh` | `cd $env:USERPROFILE\.ssh` | `cd ~/.ssh` |
+| Go home | `cd %USERPROFILE%` | `cd ~` | `cd ~` |
+| Where am I | `cd` (no argument) | `pwd` | `pwd` |
+| List files | `dir` | `ls` or `dir` | `ls` |
+| Show a file | `type file` | `cat file` or `type file` | `cat file` |
+
+A folder path on its own isn't a command. Typing `C:\Users\ACER\.ssh` gives `'C:\Users\ACER\.ssh' is not recognized as an internal or external command`. Put `cd` in front to go there, or just use the full path inside a command.
+
+My key: first made Dec 3 (`SHA256:I9zc...P0sg`, passphrase forgotten), replaced Dec 8 01:34 by `256 SHA256:cFDpTT/0VBoQc0OzrKdo7v8/HQXvB6pk4kAGk/A0Luk acer-to-dell (ED25519)`, no passphrase. Show it again: `ssh-keygen -lf $env:USERPROFILE\.ssh\id_ed25519_dell.pub`. A fingerprint of a public key isn't secret.
+
+Check the passphrase works: `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell` asks for it and prints the public key. Forgotten? The key isn't used anywhere yet, so make it again and answer `y` to `Overwrite`.
+- Passphrase: pick one I'll remember. With the agent (Step 4) it's typed rarely.
+- If it asks `Overwrite (y/n)?`, the name is wrong: answer `n`.
+- Prints the new key's fingerprint and a "randomart" picture (the same fingerprint drawn as a pattern).
+- Done (Dec 3, 02:03): `id_ed25519_dell` and `id_ed25519_dell.pub` created, with a passphrase. `id_ed25519` (Jan 5) untouched.
+
+Checking or changing the passphrase (see doubt #18 in [linux-doubts.md](linux-doubts.md)):
+
+| Command | What it does |
+|---|---|
+| `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell` | Print the public key, worked out from the private key (`-y`). It has to unlock the key first, so it asks for the passphrase: a safe "do I still remember it?" test. |
+| `ssh-keygen -p -f $env:USERPROFILE\.ssh\id_ed25519_dell` | Change the passphrase (`-p`): the old one, then the new one twice. `Enter` at both new prompts = no passphrase. The key itself stays the same, so the `.pub` still matches. |
+
+- A forgotten passphrase can't be recovered or reset. Make a new key instead: re-run the Step 1 command and answer `y` to `Overwrite (y/n)?`, but only when it names `id_ed25519_dell` and that key isn't on any server yet.
+
+#### Step 2: Put the public key on the Dell
+
+```powershell
+scp $env:USERPROFILE\.ssh\id_ed25519_dell.pub atrocity@192.168.1.11:acer-to-dell.pub
+```
+
+- `scp <source> <user>@<host>:<destination>`: secure copy over SSH. A destination without `/` is relative to my home on the Dell. Asks for the Dell password, one of the last times.
+- Copy files the other way: `scp atrocity@192.168.1.11:<file> .` (`.` = the current folder on the Acer).
+
+Then on the Dell (in the SSH session):
+
+```bash
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+cat ~/acer-to-dell.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+rm ~/acer-to-dell.pub
+ls -la ~/.ssh
+cat ~/.ssh/authorized_keys      # one line: ssh-ed25519 AAAA... acer-to-dell
+```
+
+- `>>` appends, so several keys (one per device) can live in the file.
+- `700` / `600`: sshd's StrictModes check refuses key files that other users could write to. With my umask `0002`, a new file would be `664`. 700 on the folder and 600 on the file is the safe standard on every server.
+- One-command alternative from PowerShell (Linux has `ssh-copy-id` for this, Windows doesn't):
+
+```powershell
+type $env:USERPROFILE\.ssh\id_ed25519_dell.pub | ssh atrocity@192.168.1.11 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+#### Step 3: Log in with the key (Acer)
+
+```powershell
+ssh -i $env:USERPROFILE\.ssh\id_ed25519_dell atrocity@192.168.1.11
+```
+
+- `-i`: which private key to use.
+- It asks `Enter passphrase for key '...id_ed25519_dell':`. That's the key's passphrase, checked on the Acer, not the Dell password.
+
+Proof on the Dell:
+
+```bash
+journalctl -u ssh -n 5 --no-pager    # Accepted publickey for atrocity from 192.168.1.4 port <n> ssh2: ED25519 SHA256:<fp>
+```
+
+Compare `<fp>` with `ssh-keygen -lf $env:USERPROFILE\.ssh\id_ed25519_dell.pub` on the Acer: same key.
+
+Without `-i`, ssh only tries the default names (`id_ed25519`, `id_rsa`...). The old key isn't in `authorized_keys`, so it falls back to the password. Step 5 fixes that.
+
+#### Step 4: ssh-agent, type the passphrase once (Acer)
+
+In PowerShell as Administrator (right-click PowerShell → Run as administrator), one time:
+
+```powershell
+Get-Service ssh-agent | Set-Service -StartupType Automatic
+Start-Service ssh-agent
+Get-Service ssh-agent                  # Status: Running
+```
+
+Then in a normal PowerShell:
+
+```powershell
+ssh-add $env:USERPROFILE\.ssh\id_ed25519_dell     # passphrase once
+ssh-add -l                                         # the key's fingerprint = loaded
+```
+
+- Windows' agent keeps added keys across reboots, protected by my Windows login. Trade-off: anyone using my unlocked Windows account can use the key. Lock the screen when away (`Win + L`).
+- Remove it from the agent: `ssh-add -d $env:USERPROFILE\.ssh\id_ed25519_dell`.
+- The agent works with Windows' own `ssh` (PowerShell), not Git Bash's.
+
+#### Step 5: A short name: `~/.ssh/config` (Acer)
+
+```powershell
+New-Item -ItemType File -Path $env:USERPROFILE\.ssh\config
+notepad $env:USERPROFILE\.ssh\config
+```
+
+```text
+Host dell
+    HostName 192.168.1.11
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+```
+
+| Line | Meaning |
+|---|---|
+| `Host dell` | The nickname I type |
+| `HostName` | The real address. When the IP changes, edit this one line. |
+| `User` | Login name, so no `atrocity@` |
+| `IdentityFile` | Which key |
+| `IdentitiesOnly yes` | Offer only this key, not every key in the agent. Avoids `Too many authentication failures` once there are several keys. |
+
+- `New-Item` first: Notepad adds `.txt` to a new file name without an extension. The file must be called exactly `config`.
+- Don't create it with `echo ... > config` in PowerShell 5.1: that writes UTF-16 text, which ssh can't read.
+
+Then:
+
+```powershell
+ssh dell
+ssh dell "uptime"
+scp .\somefile.txt dell:~/
+```
+
+#### Step 6: Switch password logins off (Dell)
+
+Only after `ssh dell` works with the key. Keep one SSH session open the whole time, so a mistake can be undone from it. The Dell's own keyboard and screen are the final fallback.
+
+```bash
+ls /etc/ssh/sshd_config.d/
+sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication)"
+```
+
+- `sshd -T`: print the effective config, after reading every file. `-t` (lowercase) only checks the syntax.
+- sshd uses the first value it reads for each setting. `/etc/ssh/sshd_config` starts with `Include /etc/ssh/sshd_config.d/*.conf`, read in alphabetical order. So a file named `00-...` wins over, for example, a `50-cloud-init.conf` that says `PasswordAuthentication yes`.
+
+```bash
+sudo nano /etc/ssh/sshd_config.d/00-keys-only.conf
+```
+
+```text
+# Phase 2, Lesson 2: keys only
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+```
+
+```bash
+sudo sshd -t                     # no output = valid
+sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin)"
+sudo systemctl reload ssh        # re-read the config. Open sessions stay connected.
+```
+
+- `KbdInteractiveAuthentication`: the other way of typing a password (prompt-based). Off too, or passwords would still get in that way.
+- `PermitRootLogin no`: nobody logs in as root directly. Admins log in as themselves and use sudo.
+
+Test from the Acer, in a new window:
+
+```powershell
+ssh dell                                                                                  # works, with the key
+ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password atrocity@192.168.1.11 # Permission denied (publickey).
+```
+
+`Permission denied (publickey)` = the server now offers only one way in: a key.
+
+Undo: `sudo rm /etc/ssh/sshd_config.d/00-keys-only.conf`, then `sudo systemctl reload ssh`.
+
+If the Acer's key is ever lost: log in at the Dell's console, add the new device's public key to `~/.ssh/authorized_keys`. Remove a lost device's access: delete its line from that file.
+
+#### Lesson 2 in Git Bash (my choice, Dec 8)
+
+Git Bash uses the same commands as the Dell and shares the `C:\Users\ACER\.ssh` folder with Windows' ssh. See doubt #19 for the differences.
+
+Step 2, check the key arrived (Dell):
+
+```bash
+ls -la ~/.ssh                   # always prints at least . and .., plus authorized_keys
+cat ~/.ssh/authorized_keys      # ssh-ed25519 AAAA... acer-to-dell
+```
+
+- `mkdir -p`, `chmod`, `cat >>` and `rm` print nothing when they work. Linux's rule of silence: no news is good news. Errors always print.
+- Key missing? Copy it with `ssh-copy-id` from Git Bash (Acer). It logs in with the password, creates `~/.ssh` with the right permissions, and appends the key. Run twice, it skips keys that are already there.
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8
+```
+
+My result (Dec 8): `cat ~/.ssh/authorized_keys` → one line, `ssh-ed25519 AAAAC3Nza...6/GI0 acer-to-dell`. Its fingerprint (`SHA256:I9zc...P0sg`) matches `id_ed25519_dell.pub` on the Acer, so the right key is installed.
+
+- Compare two keys without reading the long line by eye: `echo "<key line>" | ssh-keygen -lf -`. The `-` means "read from stdin instead of a file".
+- The line has three parts: key type (`ssh-ed25519`), the key itself (base64 text), and the comment from `-C`.
+- A public key is safe to show. Only the private key (`id_ed25519_dell`, no `.pub`) must never be pasted anywhere.
+
+Step 3, test the key (Git Bash):
+
+```bash
+ssh -i ~/.ssh/id_ed25519_dell atrocity@192.168.1.8
+```
+
+- Asks `Enter passphrase for key`, I type it, I'm in: the key works. Then on the Dell: `journalctl -u ssh -n 5 --no-pager` → `Accepted publickey`.
+- Asks the passphrase and then `password:` anyway: the passphrase was wrong or empty, so ssh skipped the key (see below).
+- Asks only `password:`: the key isn't in `authorized_keys`. Run `ssh-copy-id` above.
+
+My first try (Dec 7, 19:51): passphrase prompt, then password prompt. Journal: `Accepted password for atrocity from 192.168.1.4`. The key wasn't used.
+
+Which side failed? Ask the Dell if it accepts the key, without logging in (Git Bash, Acer):
+
+```bash
+ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8 exit 2>&1 | grep -iE "offering|accepts key|denied"
+```
+
+```text
+debug1: Offering public key: /c/Users/ACER/.ssh/id_ed25519_dell.pub ED25519 SHA256:I9zc...P0sg explicit
+debug1: Server accepts key: /c/Users/ACER/.ssh/id_ed25519_dell.pub ED25519 SHA256:I9zc...P0sg explicit
+atrocity@192.168.1.8: Permission denied (publickey,password).
+```
+
+- `-v` (verbose): print every step of the connection. `-vv`, `-vvv` = more detail. The first tool for any SSH problem.
+- `-i <file>.pub`: offer only the public half. The server says whether it would accept it before any secret is needed.
+- `BatchMode=yes`: never ask for anything, fail instead. `Permission denied` at the end is expected: no private key was used.
+- `Server accepts key` = the Dell side is right (`authorized_keys`, permissions). So the problem was on the Acer: the passphrase.
+- Empty passphrase (just `Enter`) = ssh skips that key silently and moves on to the password. A wrong one = `Bad passphrase, try again`.
+
+Check the passphrase on its own (Git Bash):
+
+```bash
+ssh-keygen -y -f ~/.ssh/id_ed25519_dell
+```
+
+- Prints `ssh-ed25519 AAAA... acer-to-dell` = correct passphrase. Then run the Step 3 command again and type it.
+- `incorrect passphrase supplied to decrypt private key` = wrong. Forgotten? Make a new key and replace the old one:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_dell -C "acer-to-dell"     # Overwrite? y. New passphrase I'll remember.
+ssh-copy-id -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8        # password login still works, so this is fine
+```
+
+Then on the Dell, remove the old key's line:
+
+```bash
+ssh-keygen -lf ~/.ssh/authorized_keys       # one fingerprint per line
+nano ~/.ssh/authorized_keys                 # delete the line that isn't the new key (Ctrl + K), save
+```
+
+Step 5 before Step 4, the config file (Git Bash on the Acer, not on the Dell):
+
+```bash
+nano ~/.ssh/config
+```
+
+```text
+Host dell
+    HostName 192.168.1.8
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+```
+
+- `AddKeysToAgent yes`: after the first passphrase, the key goes into the running agent, so later logins in that window don't ask.
+- The same file works for Windows' ssh too.
+- `~/.ssh/config` configures the client, so it lives on the machine I connect from. I first made it on the Dell by mistake (in the SSH session): there it would configure ssh going out from the Dell, and the key it names doesn't exist there. Removed with `rm ~/.ssh/config` on the Dell.
+- Which machine am I on? The prompt says. Git Bash on the Acer: `ACER@<pc-name> MINGW64 ~`. The Dell: `atrocity@atrocity-old-dell:~$`.
+
+Nested sessions: I then ran `ssh ... atrocity@192.168.1.8` inside the Dell session, so the Dell logged in to itself (Acer → Dell → Dell). The prompt looks the same in both, so it's easy to miss.
+
+- Clues: `Warning: Identity file /home/atrocity/.ssh/id_ed25519_dell not accessible` (a Linux path: ssh was running on the Dell), and the journal line `Accepted password for atrocity from 192.168.1.8`, which is the Dell's own IP.
+- Check: `echo $SSH_CONNECTION`. Inner session = `192.168.1.8 <port> 192.168.1.8 22`. Outer session = `192.168.1.4 <port> 192.168.1.8 22`.
+- Get out: `exit` once per level.
+- Useful side effect: the Dell showed its own host key fingerprint, `SHA256:uKb8/UQSTd2MrIOTEaXcDDhXXkNH7Lnf4pD57z/rXWE`. Same as the Acer saw on first connect, and the same `ssh -v` shows (`Server host key`). The Lesson 1 fingerprint check is done.
+- It also created `~/.ssh/known_hosts` on the Dell, with the Dell itself in it. Harmless.
+
+Step 4, an agent in Git Bash: add to `~/.bashrc` on the Acer (`nano ~/.bashrc`):
+
+```bash
+# One ssh-agent per Git Bash window, stopped when the window closes
+if [ -z "$SSH_AUTH_SOCK" ]; then
+  eval "$(ssh-agent -s)" > /dev/null
+  trap 'ssh-agent -k > /dev/null' EXIT
+fi
+```
+
+- `ssh-agent -s` prints two variables (`SSH_AUTH_SOCK`, `SSH_AGENT_PID`). `eval` runs that output, so this shell knows where the agent is.
+- `[ -z "$SSH_AUTH_SOCK" ]`: only if no agent is known yet. `trap ... EXIT`: kill the agent when the window closes, so they don't pile up.
+- Open a new Git Bash window to load it. First `ssh dell` asks the passphrase, the rest in that window don't. `ssh-add -l` lists loaded keys.
+- First time Git Bash sees a `~/.bashrc` without a `~/.bash_profile`, it prints a warning and creates `~/.bash_profile` that loads `~/.bashrc`. That's fine.
+- Skipping the agent is fine too: then every login asks for the passphrase.
+
+Then: `ssh dell`, `ssh dell "uptime"`, `scp file.txt dell:~/`.
+
+### Phase 2 to-do list
+
+Things already found that we'll handle here:
+
+- [x] SSH server (installed since day one) and first login from the Acer: `ssh atrocity@192.168.1.11`
+- [x] Give the Dell a fixed IP: `192.168.1.8` reserved for its Wi-Fi MAC in the router's Static DHCP page (Dec 8). It had moved twice (`.8` → `.11` → `.8`), and each move broke `ssh dell`.
+- [x] Stop the laptop sleeping when the lid closes: `/etc/systemd/logind.conf.d/10-server-lid.conf` sets all three lid actions to `ignore` (Dec 10).
 - [x] Fix the boot delay from the unplugged Ethernet port (netplan `optional: true`). Done early: boot ~2 min → ~4 s.
 - [ ] The Wi-Fi password is saved in plain text in `/etc/netplan/*.yaml`. Never copy that file into this public repo, a chat or a screenshot. Show it with `sudo grep -v password` instead.
+- [ ] The Dell's public IPv6 address is EUI-64, so it contains the MAC. Turn on `ipv6-privacy: true` in netplan in Lesson 4.
 - [x] Ethernet `enp2s0` removed from netplan, and dracut's catch-all `zzzz-dracut-default.network` masked (fix for the apt wait-online timeout). So a plugged-in cable gets no IP until I add `enp2s0` back to netplan with `dhcp4: true`. Leave out `optional: true` if Ethernet becomes the main connection. With `optional: true` and no cable, the apt timeout comes back.
 
 ### Fix: boot delay from the unplugged Ethernet port
@@ -2569,6 +3246,480 @@ Status: solved. Logged in as `atrocity@atrocity-old-dell`.
 - Fix: `ls -l /etc/netplan/` to see the real name, and `sudo grep -l enp2s0 /etc/netplan/*.yaml` to find the file with the Ethernet config.
 - Lesson: look before you act. Use `Tab` to complete paths, so you only ever type names that really exist.
 - Status: solved. My Ethernet config is in `/etc/netplan/00-installer-config.yaml` (the name Ubuntu's server installer, "subiquity", uses).
+
+### nano: `Error writing C:/Program Files/Git/etc/ssh/sshd_config.d/00-keys-only.conf: No such file or directory`
+
+- Seen (Dec 8): Lesson 2, Step 6. The nano title bar showed `C:/Program Files/Git/etc/ssh/sshd_config.d/00-keys-only.conf`.
+- Cause: ran in a Git Bash window on the Acer, not in the SSH session on the Dell. In Git Bash, `/etc` is Git's own folder, `C:\Program Files\Git\etc`. There's no `sshd_config.d` in it, so nothing could be saved.
+- Nothing changed on either machine. Leave nano with `Ctrl + X`, then `N`.
+- Fix: run Step 6 in the window whose prompt is `atrocity@atrocity-old-dell:~$`.
+- Ways to tell where I am: the prompt (`ACER@... MINGW64` vs `atrocity@atrocity-old-dell`), nano's title bar (`C:/...` = Windows), `hostname`, `uname -a` (`MINGW64_NT...` vs `Linux atrocity-old-dell ...`).
+
+### SSH asks for the key passphrase, then for the password anyway
+
+- Seen (Dec 7): `Enter passphrase for key '/c/Users/ACER/.ssh/id_ed25519_dell':`, then `atrocity@192.168.1.8's password:`. Journal: `Accepted password`, not `Accepted publickey`.
+- Checked: `ssh -v ... -i ~/.ssh/id_ed25519_dell.pub` with `BatchMode=yes` → `Server accepts key`. So `authorized_keys` and its permissions on the Dell were fine.
+- Cause: the passphrase. Empty (`Enter`) = ssh skips the key without a message. Wrong = `Bad passphrase, try again`.
+- Fix: test it with `ssh-keygen -y -f ~/.ssh/id_ed25519_dell`. Forgotten = new key + `ssh-copy-id` + delete the old line from `authorized_keys` (Lesson 2 in Git Bash).
+- Lesson: `ssh -v` shows exactly where a login goes wrong. Find out which side fails before changing anything.
+- Status: solved (Dec 8). Made a new key without a passphrase (`SHA256:cFDp...0Luk`) and installed it. Checked from the Acer: `Server accepts key`, and `ssh-keygen -y -P "" -f ~/.ssh/id_ed25519_dell` succeeds (`-P ""` = try an empty passphrase), so there's no passphrase.
+- Trade-off of no passphrase: anyone who copies the file, or uses my unlocked Windows account, can log in to the Dell. OK for a home lab if the Acer is locked when I'm away (`Win + L`). Add one any time: `ssh-keygen -p -f ~/.ssh/id_ed25519_dell` (the key on the Dell doesn't change, only how it's stored on the Acer).
+- Clean-up: the old key's line may still be in the Dell's `authorized_keys`. List them with `ssh-keygen -lf ~/.ssh/authorized_keys` and delete the `I9zc...` line.
+- Key login confirmed (Dec 7, 20:14): `Accepted publickey for atrocity from 192.168.1.4 port 61491 ssh2: ED25519 SHA256:cFDp...0Luk`. The fingerprint in the log says exactly which key was used.
+- `ssh-keygen -lf ~/.ssh/authorized_keys` showed both keys: `I9zc...` (line 1, old) and `cFDp...` (line 2, new). After two `nano` runs, the Dell still accepted the old key (checked from the Acer by offering its public half: `Server accepts key ... I9zc...`). So the line wasn't deleted or the file wasn't saved.
+- Delete it in nano: open the file (cursor starts on line 1 = the old key), `Ctrl + K`, `Ctrl + O`, `Enter`, `Ctrl + X`. Check: `ssh-keygen -lf ~/.ssh/authorized_keys` → only `cFDp...`.
+- `Ctrl + X` on an unsaved file asks `Save modified buffer?`. `N` throws the changes away. `Y`, then `Enter`, saves.
+
+#### My Lesson 2 results (Dec 7, 20:30–20:33)
+
+```text
+Dell:  ssh-keygen -lf ~/.ssh/authorized_keys
+       256 SHA256:cFDpTT/0VBoQc0OzrKdo7v8/HQXvB6pk4kAGk/A0Luk acer-to-dell (ED25519)     <- only the new key
+Dell:  sudo nano /etc/ssh/sshd_config.d/00-keys-only.conf ; sudo sshd -t ; sudo systemctl reload ssh   (no output = OK)
+Acer:  ssh dell                                         -> logged straight in
+Dell:  ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password atrocity@192.168.1.8
+       atrocity@192.168.1.8: Permission denied (publickey).
+Acer:  ssh -v -o BatchMode=yes -o PreferredAuthentications=none atrocity@192.168.1.8 exit
+       debug1: Authentications that can continue: publickey                         <- was "publickey,password"
+```
+
+- The password test ran inside the Dell session, so the Dell tested itself. Still a valid test: the answer comes from the server, and the server now offers one method only.
+- `PreferredAuthentications=none` asks the server "which ways in do you offer?" without trying any. Handy to check a server's settings from outside.
+- Confirm all three settings on the Dell: `sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin)"` → `no` for each.
+- The Dell now accepts exactly one way in over the network: the key in `~/.ssh/id_ed25519_dell` on the Acer. Back-up way in: the Dell's own keyboard and screen.
+- Leftover on the Acer: a stray, 1-byte `~/.ssh/authorized_keys` (from running `nano ~/.ssh/authorized_keys` in Git Bash). The Acer runs no SSH server, so it does nothing. Remove it in Git Bash: `rm ~/.ssh/authorized_keys`.
+- `sudo sshd -T` (Dec 7): `permitrootlogin no`, `passwordauthentication no`, `kbdinteractiveauthentication no`. All three confirmed.
+
+### Lesson 3: Headless
+
+Goal: the Dell runs with the lid closed, no screen, no keyboard, always at the same address, and comes back by itself after a reboot.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Headless | A computer run without a monitor, keyboard or mouse, managed only over the network |
+| DHCP lease | The router lends an IP for a set time. The device renews it before it runs out. After a long gap (the Dell off for a day, the router restarted), it may get a different one. |
+| DHCP pool | The range of addresses the router hands out, e.g. `192.168.1.2`–`192.168.1.254` |
+| DHCP reservation | A rule in the router: "this MAC always gets this IP". The Dell still uses DHCP, nothing changes on it. Also called static lease, address reservation, DHCP binding. |
+| Static IP | The device sets its own address and ignores DHCP. Must be outside the DHCP pool, or the router may hand the same address to someone else (an IP conflict). |
+| MAC randomization | Some devices invent a new MAC per network for privacy. A reservation only works if the MAC stays the same. |
+| systemd-logind | The service that manages logins, and also power keys and the lid switch |
+| Suspend | Sleep: RAM stays powered, everything else stops. The network goes down, so a suspended server is offline. |
+
+Reservation vs static IP:
+
+| | DHCP reservation (my choice) | Static IP on the Dell |
+|---|---|---|
+| Set where | Router admin page | `/etc/netplan/` on the Dell |
+| Risk | None on the Dell | A typo over SSH = Dell unreachable (use `netplan try`) |
+| Gateway, DNS | Still from DHCP | Must be typed in by hand |
+| Moving to another network | Works there too (plain DHCP) | Breaks until edited |
+| Needs | Router admin access | Nothing |
+
+#### Part 1: The Dell's MAC and lease (read-only)
+
+```bash
+ip link show wlp3s0                          # link/ether xx:xx:...  = the MAC
+cat /sys/class/net/wlp3s0/addr_assign_type   # 0 = the card's permanent MAC, 3 = randomized
+ip -4 addr show wlp3s0                       # inet 192.168.1.8/24 ... valid_lft <seconds> = lease time left
+networkctl status wlp3s0 | grep -iE "address|gateway|dhcp"
+```
+
+- `networkctl status` also prints `Hardware Address` (the MAC) because `grep address` matches it. Blank it out before sharing.
+- `addr_assign_type` `0` = the reservation can rely on this MAC. (Netplan + networkd don't randomize by default.)
+- `valid_lft 86400sec` would mean a 24-hour lease. The Dell renews it halfway through.
+- The MAC goes into the router form. It's fine to write down, but keep it out of the public repo.
+
+My Part 1 results (Dec 10):
+
+```text
+cat /sys/class/net/wlp3s0/addr_assign_type   ->  0
+ip -4 addr show wlp3s0
+    inet 192.168.1.8/24 metric 600 brd 192.168.1.255 scope global dynamic wlp3s0
+       valid_lft 86196sec preferred_lft 86196sec
+```
+
+- `0` = permanent MAC. The reservation can rely on it.
+- The lease is 24 h (86,400 s). `86196` left = renewed 204 s (~3.5 min) earlier. `dynamic` = the address came from DHCP (a reservation is still DHCP).
+- `preferred_lft` = how long the address stays the preferred one for new connections. With DHCP it's the same as `valid_lft`.
+
+Test from the Acer (Dec 10), three days after the reservation:
+
+```text
+ping -n 4 192.168.1.8   ->  4 received, 0% loss, 9–39 ms, TTL=64
+ssh dell                ->  logged straight in. Banner: IPv4 address for wlp3s0: 192.168.1.8, Users logged in: 0
+```
+
+- Fresh lease + no console login + load 0.63 = the Dell had probably just booted, asked for an address from scratch, and got `.8` again. Confirm: `uptime`.
+- Acer → Dell = 9–39 ms, Dell → router = ~4 ms. Wi-Fi to Wi-Fi crosses the air twice (Acer → router → Dell). Steadily rising times can mean Wi-Fi power saving: `iw dev wlp3s0 get power_save`.
+- The update count changed from "19, 18 security" to "19, 1 security": `unattended-upgrades` installs security fixes by itself every day. Its log: `/var/log/unattended-upgrades/unattended-upgrades.log`.
+
+Restarted Lesson 3 (first attempt not finished). Before starting, from the Acer: `ping -n 2 192.168.1.8` → 2 replies, `TTL=64` (Linux), but ~180 ms. A LAN round trip should be a few ms (the Dell → router ping in Lesson 1 was ~4.5 ms). Suspect: Wi-Fi power saving on the Dell (the card naps and holds incoming packets until it wakes). Check with `iw dev wlp3s0 get power_save` (`iw` = the Wi-Fi configuration tool, read-only here).
+
+My Part 1 results (MAC and DUID left out):
+
+```text
+addr_assign_type  ->  0
+ip -4 addr        ->  inet 192.168.1.8/24 ... valid_lft 84814sec preferred_lft 84814sec
+networkctl status wlp3s0
+             Address: 192.168.1.8 (DHCPv4 via 192.168.1.1)
+             Gateway: 192.168.1.1
+  IPv6 Address Generation Mode: eui64
+     DHCPv4 Client ID: IAID:0x.../DUID
+  Dec 08 15:57:39 ... wlp3s0: DHCPv4 address 192.168.1.8/24, gateway 192.168.1.1 acquired from 192.168.1.1
+```
+
+| Line | Meaning |
+|---|---|
+| `addr_assign_type 0` | The Wi-Fi card uses its permanent MAC. A reservation can rely on it. |
+| `valid_lft 84814sec` | ~23.5 h left on the lease, so the router lends IPs for 24 h (86,400 s). The Dell asks to renew at the halfway point (12 h). |
+| `preferred_lft` | How long the address is preferred for new connections. For DHCPv4 it's the same as `valid_lft`. |
+| `DHCPv4 via 192.168.1.1` / `acquired from 192.168.1.1` | The router is both the DHCP server and the gateway. So the reservation goes in the router. |
+| `DHCPv4 Client ID: IAID.../DUID` | How the Dell introduces itself to the DHCP server. systemd-networkd sends a DUID (an ID built from `/etc/machine-id`), not the MAC. Most home routers reserve by the MAC anyway, because every DHCP request also carries the MAC. |
+| `IPv6 Address Generation Mode: eui64` | IPv6 addresses on this card are built from the MAC (see below). |
+
+- Plan B if the reservation doesn't stick (Part 4 shows a different IP): the router may be matching the client ID, not the MAC. Fix: add `dhcp-identifier: mac` under `wlp3s0:` in netplan (same indent as `dhcp4`), then `sudo netplan try`. Not needed unless Part 4 fails.
+- EUI-64: the last half of an IPv6 address is made from the MAC. Insert `ff:fe` in the middle of the MAC and flip one bit. Check without posting it: `ip -6 addr show wlp3s0 scope global`. `ff:fe` in the middle of the address = the MAC is inside my public IPv6 address, and every IPv6 website the Dell talks to can read it. Fix later (Lesson 4, public vs private IP): `ipv6-privacy: true` in netplan (temporary IPv6 addresses for outgoing connections).
+- The DUID and IAID are not secrets, but they're stable unique IDs for this machine. Keep them out of the repo.
+
+#### Part 2: Reserve `192.168.1.8` in the router (Acer)
+
+1. Browser: `http://192.168.1.1`. Log in with the admin user and password, usually printed on a sticker on the router (not the Wi-Fi password).
+2. Find the reservation page. Names vary by model: LAN → DHCP Server → Static/Reserved IP, "Address Reservation", "DHCP Binding", or a "Reserve" button in the connected-devices list.
+3. Add: MAC = the Dell's Wi-Fi MAC, IP = `192.168.1.8`, name = `dell`. Save.
+4. The DHCP clients list should now mark the Dell as static/reserved.
+
+- Keeping `.8` (the current address) means nothing changes right now, so SSH doesn't drop.
+- If the router insists the IP is outside its pool (or inside, some only allow one or the other), pick what it accepts, then update `HostName` in the Acer's `~/.ssh/config`.
+- Still using the default admin password? Change it while I'm there. Anyone on the Wi-Fi can open that page.
+- The real test is the reboot in Part 4.
+
+My router (Dec 8): the page is called "Static DHCP" (tick "Activate Static DHCP", then "Add New Static Lease"). Fields: MAC address and IP only, no name field. Up to 8 entries. Changes need "Apply".
+
+```text
+#  Status  MAC Address        IP Address    Modify
+1  (bulb)  <Dell Wi-Fi MAC>   192.168.1.8   edit / delete
+```
+
+- No name needed: the router matches on the MAC. The connected-devices list may still show `atrocity-old-dell`, because networkd sends the hostname in its DHCP request.
+- Check the MAC typed in the router against `ip link show wlp3s0` (`link/ether`). Case and `-` vs `:` don't matter. One wrong character = the reservation never matches.
+- Quick test without a reboot: `sudo networkctl renew wlp3s0`, then `ip -4 addr show wlp3s0`. Still `192.168.1.8`, and `valid_lft` back at the full lease time. A frozen SSH session = the Dell got a different IP, so recheck the MAC.
+
+#### Part 3: Don't sleep when the lid closes (Dell)
+
+See the current setting:
+
+```bash
+systemd-analyze cat-config systemd/logind.conf | grep -i lid
+```
+
+- `#HandleLidSwitch=suspend`: lines starting with `#` show the built-in default. Lid closed = suspend.
+- `HandleLidSwitchExternalPower`: same, but on the charger. Unset = copies `HandleLidSwitch`.
+- `HandleLidSwitchDocked`: with an external monitor or dock. Default `ignore`.
+
+Override with a drop-in (same idea as `sshd_config.d`):
+
+```bash
+sudo mkdir -p /etc/systemd/logind.conf.d
+sudo nano /etc/systemd/logind.conf.d/10-server-lid.conf
+```
+
+```ini
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+```
+
+- `mkdir -p` first: the folder doesn't exist yet, and nano can't save into a missing folder.
+- `ignore` = closing the lid does nothing. The screen still goes dark with the lid shut on most laptops.
+- Check: `systemd-analyze cat-config systemd/logind.conf | grep -i lid` now lists my file and the three `ignore` lines.
+- It takes effect when logind restarts. The reboot in Part 4 does that.
+
+Optional, belt and braces: stop anything from ever putting the server to sleep.
+
+```bash
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+systemctl status sleep.target            # Loaded: masked
+```
+
+Undo: `sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target`.
+
+#### Part 4: The headless test
+
+1. Reboot from SSH, and close the lid as soon as it goes down:
+
+```bash
+sudo reboot
+```
+
+2. On the Acer, wait ~30 s, then:
+
+```bash
+ping -n 4 192.168.1.8          # Git Bash uses Windows' ping: -n = count (Linux uses -c)
+ssh dell
+```
+
+3. On the Dell, with the lid closed the whole time:
+
+```bash
+hostname -I                                              # 192.168.1.8 again
+journalctl -b -u systemd-logind --no-pager | tail -n 5   # "Lid closed." with no "Suspending..." after it
+uptime
+paste <(cat /sys/class/thermal/thermal_zone*/type) <(cat /sys/class/thermal/thermal_zone*/temp)
+```
+
+- `paste a b`: put two lists side by side. `<(command)` = use a command's output as if it were a file.
+- Temperatures are in millidegrees: `52000` = 52 °C. `x86_pkg_temp` = the CPU. Idle with the lid closed should stay well under 70 °C. Keyboard vents get blocked on some laptops, so check again after an hour.
+
+Optional extras for an always-on laptop:
+- BIOS (`F2` at the Dell logo): look for "AC Behavior → Wake on AC" (wording varies). After a long power cut drains the battery, the laptop turns itself back on when power returns.
+- Wi-Fi power saving can add lag and drops: `iw dev wlp3s0 get power_save`. `on` = worth turning off later.
+
+#### My Part 3–4 results (Dec 10)
+
+```text
+uptime  ->  17:31:42 up 5 min, 2 users
+systemd-analyze cat-config systemd/logind.conf | grep -i lid
+#HandleLidSwitch=suspend                         <- built-in defaults (commented out)
+#HandleLidSwitchExternalPower=suspend
+#HandleLidSwitchDocked=ignore
+#LidSwitchIgnoreInhibited=yes
+# /etc/systemd/logind.conf.d/10-server-lid.conf  <- my drop-in, read after the defaults
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+journalctl -b -u systemd-logind
+17:27:00 Lid closed.
+17:27:02 Lid opened.
+17:27:48 New session '3' of user 'atrocity' with class 'user' and type 'tty'.   <- console login
+17:28:13 Lid closed.                                                            <- no "Suspending..." after it
+```
+
+- Rebooted, got `192.168.1.8` again (reservation works), stayed up with the lid closed, reachable with `ssh dell`. Headless works.
+- `cat-config` prints every file in the order systemd reads them. Later files win, so the drop-in overrides the defaults.
+- `LidSwitchIgnoreInhibited=yes`: programs can't block the lid action. Irrelevant now that the action is `ignore`.
+- `2 users` = the console session (tty) + my SSH session.
+- logind session classes: `user` = a real login, `manager` = the `user@1000.service` that runs alongside my first session.
+
+Temperatures (lid closed a few minutes, values in millidegrees):
+
+| Sensor | What it is | Reading |
+|---|---|---|
+| `x86_pkg_temp` | The CPU package. The one to watch. | 31 °C |
+| `B0D4` | The processor's thermal device as Dell's firmware (Intel DPTF) exposes it (PCI bus 0, device 4) | 29 °C |
+| `pch_skylake` | The chipset (Platform Controller Hub) | 26 °C |
+| `TMEM`, `SEN1`, `SEN2` | Board sensors named by Dell's firmware. `TMEM` is probably near the memory. | 28–36 °C |
+| `acpitz` | A generic ACPI thermal zone from the firmware | 25 °C |
+| `INT3400 Thermal` | Intel DPTF's manager device. Often a placeholder value. | 20 °C |
+
+Re-check after a few hours closed. Idle under ~70 °C is fine.
+
+Leaving the console logged in: session 3 (tty1) stayed open under the closed lid, so anyone opening it gets my shell. `exit` at the console before closing the lid, or end it from SSH: `loginctl list-sessions` (find the `tty1` one), then `sudo loginctl terminate-session <id>`.
+
+### Lesson 4: Networking tools
+
+Goal: see how traffic actually moves: names turned into addresses (DNS), which programs listen on which ports, TCP vs UDP, what the internet sees of my home, the path packets take, and web requests from the terminal. Every later phase (Nginx, databases, Docker, HTTPS) builds on this.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| DNS | Domain Name System: turns names (`google.com`) into IP addresses. The internet's phone book. |
+| Resolver | The program that asks DNS servers on my behalf and caches answers. On the Dell: `systemd-resolved`, listening on `127.0.0.53`. |
+| DNS server | Answers the questions. At home usually the router (`192.168.1.1`), which forwards to the ISP's servers. |
+| Record types | `A` = IPv4 address, `AAAA` = IPv6, `CNAME` = alias for another name, `MX` = mail server, `NS` = which servers are in charge of the domain, `TXT` = free text (domain verification, email rules) |
+| DNS TTL | How many seconds an answer may be cached. Not the same as ping's TTL (the hop counter). |
+| Socket | One end of a conversation: IP + port + protocol |
+| Listening | A program waiting for connections on a port |
+| Well-known ports | 0–1023. Only root may open them on Linux. Why Nginx starts as root and Node dev servers use 3000. |
+| Ephemeral port | The random high port a client picks for each connection. Linux: 32768–60999. Windows: 49152–65535 (the Acer's 53500, 61491 in my SSH logs). |
+| ICMP | Network control messages: ping, "destination unreachable", "time exceeded" (traceroute uses that one) |
+| Hop | One router along the path |
+| CGNAT | Carrier-grade NAT: the ISP shares one public IPv4 address between many customers. The router's WAN address is then `100.64.0.0`–`100.127.255.255`. Port forwarding from the internet can't work. |
+| HTTP / HTTPS | The web's protocol, port 80 / the same encrypted with TLS, port 443 |
+
+TCP vs UDP:
+
+| | TCP | UDP |
+|---|---|---|
+| Connection | Handshake first (SYN, SYN-ACK, ACK) | None: just send |
+| Delivery | Guaranteed, in order, resent if lost | Best effort: may be lost or arrive out of order |
+| Cost | More overhead, slower start | Light and fast |
+| In `ss` | `LISTEN`, `ESTAB` | `UNCONN` (no connections exist) |
+| Used by | SSH, HTTP/HTTPS, PostgreSQL, MongoDB, Redis | DNS lookups, DHCP, NTP (clock sync), video calls, games, HTTP/3 |
+
+#### Part 1: The troubleshooting ladder
+
+Test one layer at a time, from closest to furthest. The first step that fails is where the problem is.
+
+```bash
+ping -c 3 192.168.1.1        # 1. the router: is my local network OK?
+ping -c 3 8.8.8.8            # 2. an internet address (Google's DNS): is the internet reachable?
+ping -c 3 google.com         # 3. a name: does DNS work?
+curl -I https://google.com   # 4. a real web request: does the service answer?
+```
+
+| First failure | Problem is |
+|---|---|
+| 1 | Wi-Fi or the LAN |
+| 2 | The router or the ISP |
+| 3 | DNS |
+| 4 | The service itself, or a firewall on the way |
+
+Some networks block ping (ICMP) while everything else works, so a failed ping alone isn't proof.
+
+#### Part 2: DNS
+
+```bash
+cat /etc/resolv.conf           # nameserver 127.0.0.53 = "ask the local resolver"
+ls -l /etc/resolv.conf         # a symlink into /run/systemd/resolve/
+resolvectl status wlp3s0       # "Current DNS Server": where the resolver forwards to (from DHCP)
+resolvectl query google.com    # look up a name through the resolver
+getent hosts google.com        # the lookup every program uses (checks /etc/hosts first, then DNS)
+cat /etc/hosts                 # local overrides: names that never reach DNS
+```
+
+`dig` (Domain Information Groper): the DNS debugging tool. It asks DNS directly and skips `/etc/hosts`, unlike `getent hosts`. If `command not found`: `sudo apt install bind9-dnsutils`. See doubt #22 in [linux-doubts.md](linux-doubts.md).
+
+```bash
+dig google.com                 # the full answer
+dig google.com                 # again: much faster, and the TTL is lower (cached)
+dig +short google.com AAAA     # IPv6 address
+dig +short gmail.com MX        # mail servers
+dig +short google.com NS       # the servers in charge of google.com
+dig @1.1.1.1 google.com        # ask Cloudflare's DNS directly, skipping my resolver and router
+dig +tcp google.com            # the same question over TCP instead of UDP
+```
+
+Reading `dig google.com`:
+
+```text
+;; ANSWER SECTION:
+google.com.        300    IN    A    142.250.x.x
+name               TTL    class type value
+;; Query time: 21 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+```
+
+- `status:` in the `HEADER` line: `NOERROR` = it worked, `NXDOMAIN` = the name doesn't exist, `SERVFAIL` = the DNS server had a problem.
+- `IN` = internet class (practically always).
+- `SERVER ... (UDP)` vs `(TCP)` with `+tcp`: DNS normally uses UDP port 53, TCP for large answers.
+- The dot at the end of `google.com.` = the root of DNS. Every full name ends there.
+
+#### Part 3: Ports and listening programs
+
+```bash
+sudo ss -tulpn                                   # t TCP, u UDP, l listening, p process, n numbers
+sudo ss -tnp                                     # current TCP connections (no -l): my SSH session
+grep -wE "22/tcp|53/udp|80/tcp|443/tcp" /etc/services   # the standard port-name list
+cat /proc/sys/net/ipv4/ip_local_port_range       # Linux's ephemeral range: 32768 60999
+```
+
+Reading `ss -tulpn`:
+
+| Column | Meaning |
+|---|---|
+| `Netid` | `tcp` or `udp` |
+| `State` | `LISTEN` (TCP, waiting), `UNCONN` (UDP, open but no connections) |
+| `Local Address:Port` | Where it listens. `0.0.0.0` / `[::]` / `*` = every address, reachable from the network. `127.0.0.1`, `127.0.0.53`, `[::1]`, `%lo` = only from the Dell itself. |
+| `Peer Address:Port` | `*` for listeners. The other end for connections. |
+| `Process` | Program name and PID |
+
+What I expect on the Dell: SSH on `0.0.0.0:22` and `[::]:22` (process `systemd`, because of socket activation), the DNS resolver on `127.0.0.53:53` and `127.0.0.54:53` (TCP and UDP), chrony on `127.0.0.1:323` (UDP), probably networkd's DHCP client on UDP port 68. Everything except port 22 is localhost-only. That's the server's whole attack surface from the network: one port.
+
+A listener of my own, reached from the Acer:
+
+Dell, SSH window 1:
+
+```bash
+nc -l 5000                     # listen on TCP port 5000 (if missing: sudo apt install netcat-openbsd)
+```
+
+Dell, SSH window 2 (`ssh dell` in a second Git Bash window):
+
+```bash
+sudo ss -tlnp | grep 5000      # LISTEN 0.0.0.0:5000 ... "nc"
+nc localhost 5000              # type a line + Enter: it appears in window 1. Ctrl + C to end.
+```
+
+Acer, Git Bash (start `nc -l 5000` again in window 1 first, it exits after each connection):
+
+```bash
+powershell -NoProfile -Command "Test-NetConnection 192.168.1.8 -Port 5000"     # TcpTestSucceeded : True
+```
+
+- `nc` (netcat): opens a raw TCP (or UDP with `-u`) connection. Whatever is typed is sent as-is.
+- The Acer could connect because nothing blocks port 5000: `ufw status` is `inactive`. Any program that listens on `0.0.0.0` is open to the whole Wi-Fi. Lesson 5's firewall changes that.
+- Port closed (nc not running): `TcpTestSucceeded : False`, and on the Dell the kernel answers "connection refused".
+
+#### Part 4: Private vs public, IPv4 vs IPv6
+
+```bash
+curl -4 -s https://ifconfig.me ; echo     # my public IPv4, as the internet sees it
+curl -6 -s https://ifconfig.me ; echo     # my public IPv6
+ip -6 addr show wlp3s0 scope global       # the Dell's own IPv6 address
+```
+
+- `ifconfig.me` is a third-party website that replies with the address my request came from. `-4` / `-6` = force IPv4 / IPv6. `; echo` adds the missing newline.
+- IPv4: the Dell is `192.168.1.8` inside, but the internet sees the router's public address (NAT). Every device at home shares it.
+- IPv6: no NAT. `curl -6` should print the same `2401:...` address the Dell has itself. Every device has its own public IPv6, and only the router's IPv6 firewall stands between it and the internet. One more reason for Lesson 5.
+- CGNAT check: the router's status page shows its WAN (internet-side) IPv4. Same as `curl -4` = a real public IPv4, port forwarding can work later. In `100.64.x.x`–`100.127.x.x` (or another private range) = CGNAT or double NAT: inbound IPv4 from the internet is impossible, and remote access needs something like Tailscale or a tunnel (Phase 5).
+- Public addresses go in my notes as `<public IPv4>`, never the real value.
+
+#### Part 5: The path
+
+```bash
+ip route get 8.8.8.8          # which route and source address the kernel would use
+ip neigh                      # Linux's ARP table: LAN neighbours, their MACs, state
+tracepath -n 8.8.8.8          # every hop to Google's DNS (-n = no name lookups)
+```
+
+- `ip route get 8.8.8.8` → `8.8.8.8 via 192.168.1.1 dev wlp3s0 src 192.168.1.8`: out via the router, over Wi-Fi, from my address.
+- `ip neigh` states: `REACHABLE` (confirmed recently), `STALE` (known, not checked lately), `FAILED` (no answer).
+- How tracing works: packets are sent with TTL 1, 2, 3... Each router that drops a packet at TTL 0 sends back an ICMP "time exceeded", revealing itself. Hop 1 = my router. A hop 2 in `100.64.x.x`–`100.127.x.x` is a CGNAT hint.
+- `no reply` lines = routers that don't answer tracing. Normal.
+- `traceroute` (`sudo apt install traceroute`) is the classic tool. Windows has `tracert -d 8.8.8.8` (works from Git Bash).
+
+#### Part 6: HTTP from the terminal
+
+```bash
+curl -I https://google.com        # headers only: HTTP/2 301, location: https://www.google.com/
+curl -IL https://google.com       # -L = follow redirects to the final answer
+curl -sv -o /dev/null https://google.com 2>&1 | grep -E "Connected to|SSL connection|subject:|issuer:|< HTTP"
+curl -s -o /dev/null -w "dns %{time_namelookup}s  connect %{time_connect}s  tls %{time_appconnect}s  total %{time_total}s\n" https://google.com
+```
+
+- `-I` = a HEAD request (headers, no body). `-v` = verbose: the connection, TLS and headers. `-o /dev/null` = throw the body away. `-s` = no progress bar.
+- `-v` lines: `Connected to google.com (<ip>) port 443` (TCP), `SSL connection using TLSv1.3` (encryption agreed), `subject:` / `issuer:` (who the certificate belongs to, and who vouches for it), `< HTTP/2 301` (the answer).
+- `-w` timings, each one cumulative: DNS lookup → TCP connected → TLS done → total. The same phases happen for every request my API will ever serve.
+- Status codes: `2xx` success, `3xx` redirect, `4xx` client error (`404` not found, `401` not logged in), `5xx` server error.
+- Why bother, when the old private key is gone? Every line in `authorized_keys` is a way in. A copy of the old key could exist somewhere (a backup, another folder). Keep only keys that are in use.
+
+### `Saving key "$env:ACER\\.ssh\\id_ed25519_dell" failed: No such file or directory`
+
+- Typed in Command Prompt (`C:\Users\ACER>`): `ssh-keygen -t ed25519 -f $env:ACER\.ssh\id_ed25519_dell -C "acer-to-dell"`.
+- Cause 1: `$env:...` is PowerShell syntax. cmd doesn't know it, so it passed the text `$env:ACER\.ssh\...` to ssh-keygen unchanged. ssh-keygen treated it as a folder called `$env:ACER` inside `C:\Users\ACER`, which doesn't exist.
+- Cause 2: `USERPROFILE` had been replaced with `ACER`. `USERPROFILE` is the variable's real name. There's no variable called `ACER`, even in PowerShell.
+- Nothing was saved or overwritten. The Dell key from Dec 3 was already there.
+- Fix: use the right shell's syntax (table in Lesson 2, Step 1), or the full path `C:\Users\ACER\.ssh\...`, which works everywhere.
+- Lesson: check the prompt before pasting. `PS` in front = PowerShell.
+
+Same mistake in PowerShell: `scp $env:ACER\.ssh\id_ed25519_dell.pub ...` (from `E:\study material\Linux`) gave `scp.exe: stat local "/.ssh/id_ed25519_dell.pub": No such file or directory`.
+- An environment variable that doesn't exist is silently empty. No error. `$env:ACER\.ssh\...` became `\.ssh\...`.
+- A path starting with `\` means "the root of the current drive". I was on `E:`, so scp looked for `E:\.ssh\id_ed25519_dell.pub`.
+- `stat local` = scp couldn't look up the local (Acer-side) file.
+- Check a variable before using it: `echo $env:ACER` prints nothing, `echo $env:USERPROFILE` prints `C:\Users\ACER`. Linux is the same: `echo $NOPE` prints an empty line.
+- Fix: the full path, `scp C:\Users\ACER\.ssh\id_ed25519_dell.pub atrocity@192.168.1.11:acer-to-dell.pub`.
+- `>>` on the next line = PowerShell thought the command wasn't finished (often an invisible extra character from copy-paste). `Enter` runs it, `Ctrl + C` cancels it.
+
+### `'C:\Users\ACER\.ssh' is not recognized as an internal or external command`
+
+- Typed `C:\Users\ACER\.ssh` on its own, in an admin cmd window (`C:\Windows\System32>`).
+- Cause: a path is a place, not a command. cmd tried to run it as a program.
+- Fix: `cd C:\Users\ACER\.ssh` to go there, `dir` to list it. For Lesson 2 there's no need to go there at all: the commands use the full path.
+- Linux does the same: typing `/etc` gives `bash: /etc: Is a directory`.
 
 ### `Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)`
 
@@ -2834,6 +3985,24 @@ journalctl -u apt-daily -n 5 --no-pager                         # newest lines: 
 - Boot of Nov 23, 20:09: no AER lines at `err` priority (`journalctl -b -p err` showed only KHO, SGX and a wait-online timeout). Looks like one of the clean boots. Count with `journalctl -k -b | grep -c "AER"` to add it to the table.
 - Status: diagnosing. Next: check the severity and ASPM state (Step 1), test ASPM live (Step 2), then add a GRUB boot option (Step 3).
 
+### Typed a passphrase by mistake in `ssh-keygen`
+
+- Seen: Phase 2, Lesson 2, Step 1 (Dec 3). Typed something at `Enter passphrase (empty for no passphrase):` without meaning to.
+- Meaning: not an error. The passphrase encrypts the private key file and never leaves the Acer. Step 1 asks for one anyway.
+- Check: `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell`. `ssh-ed25519 AAAA...` = I remember it. `incorrect passphrase supplied to decrypt private key` = I don't.
+- Remember it: keep it (Step 4's agent means typing it about once), or change or remove it with `ssh-keygen -p -f $env:USERPROFILE\.ssh\id_ed25519_dell`.
+- Forgot it: it can't be recovered. Make the key again (Step 1, `y` to `Overwrite`, because it names `id_ed25519_dell` and the key isn't on the Dell yet). Details in doubt #18.
+- Status: solved (Dec 8). Key made again without a passphrase. See "SSH asks for the key passphrase, then for the password anyway".
+
+### `ssh atrocity@192.168.1.11`: Connection timed out
+
+- Seen: SSH from the Acer timed out. `ping 192.168.1.11` → `Request timed out`.
+- Checked from the Acer (Kiro): the Acer was on the home Wi-Fi (`192.168.1.4`), so the network was fine. A ping sweep plus `arp -a` found a device with the Dell's MAC prefix (`10-5b-ad-...`) at `192.168.1.8`. It answered ping with `TTL=64` (Linux), and port 22 greeted with `SSH-2.0-OpenSSH_10.2p1 Ubuntu`.
+- Cause: DHCP moved the Dell back from `.11` to `.8`. `.11` now belongs to another device on the LAN (a random-looking MAC, probably a phone).
+- Fix: `ssh atrocity@192.168.1.8`, and change `HostName` in `~/.ssh/config` to `192.168.1.8` so `ssh dell` works again. Confirm the fingerprint (`SHA256:uKb8...rXWE`) on the first login to the new address.
+- Lasting fix: DHCP reservation in the router (Lesson 3).
+- Status: _fill in after logging in_
+
 ---
 
 ## Ideas for later
@@ -2842,7 +4011,7 @@ Inspiration from home lab setups. Revisit after Phase 4, once I know what the ha
 
 - Docker dashboard: Arcane or Portainer (web UI for containers)
 - Monitoring: Prometheus + Grafana (Phase 6)
-- Safe remote access: Tailscale (private VPN, no port forwarding needed)
+- Safe remote access: Tailscale (private VPN, no port forwarding needed). Moved into the roadmap as Phase 2, Lesson 7.
 - Network ad blocker: Pi-hole
 - Personal cloud / media: Nextcloud, Jellyfin, Navidrome
 - Virtualization: Proxmox VE (needs plenty of RAM, replaces Ubuntu as the base OS)

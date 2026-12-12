@@ -20,8 +20,14 @@ Questions I ask while learning, with the answers. Any new command from here also
 | 12 | 2026-11-22 | What does "heartbeat.service: Consumed 1.485s CPU time over 17min wall clock time, 3.4M memory peak" mean? | Phase 1 (services) |
 | 13 | 2026-11-22 | `touch api/server.js`: "No such file or directory" | Phase 1 (files, paths) |
 | 14 | 2026-11-24 | In `chmod u+x`, what does `u` stand for? | Phase 1 (permissions) |
-| 15 | 2026-11-28 | My umask is `0002`. What if it were `0001` or any other number? | Phase 1 (permissions) |
 | 15 | 2026-11-24 | What is `stat`? | Phase 1 (permissions) |
+| 16 | 2026-11-28 | My umask is `0002`. What if it were `0001` or any other number? | Phase 1 (permissions) |
+| 17 | 2026-11-30 | Can I SSH into the Dell from my office Wi-Fi if it's on? | Phase 2 (networking, SSH) |
+| 18 | 2026-12-03 | I typed a passphrase in `ssh-keygen` by mistake. What is it, and can I delete it? | Phase 2 (SSH keys) |
+| 19 | 2026-12-08 | Why use PowerShell when I have Git Bash? | Phase 2 (SSH, Windows) |
+| 20 | 2026-12-08 | `ssh atrocity@192.168.1.11` times out. How do I find the Dell's IP? | Phase 2 (networking, SSH) |
+| 21 | 2026-12-08 | Is `192.168.1.8` the router's IP or my Wi-Fi IP? | Phase 2 (networking) |
+| 22 | 2026-12-10 | What is `dig`? | Phase 2 (networking, DNS) |
 
 ---
 
@@ -334,6 +340,7 @@ Question: You asked whether I have somewhere to copy my files. Are you planning 
 Answer: No. Nothing is being formatted or deleted.
 
 - Kiro can't run anything on the Dell. It only sees what I paste and edits these notes on the Acer. Every command on the Dell is one I type myself.
+  - Update (Dec 10, Phase 2): no longer strictly true. The Acer's Dell key has no passphrase, so any program running as me on the Acer, Kiro included, could now log in with `ssh dell`. Kiro only does so when I ask. That's the trade-off of a key without a passphrase. Adding one (`ssh-keygen -p -f ~/.ssh/id_ed25519_dell`) closes it.
 - So far everything has been read-only: `lsblk`, `df`, `smartctl`, and mounting with `-o ro`. Nothing on `sda` has changed.
 - The "somewhere to copy" question was only about one of the options (B: copy off, then wipe). Keeping the disk exactly as it is (option A) is a perfectly good choice.
 
@@ -484,7 +491,9 @@ Question: The Dell's Wi-Fi MAC address was in my notes (inside the `altname` `wl
 
 Answer: Very little. A MAC address is a hardware ID, not a password.
 
-Where a MAC travels: only on the local network. Every router on the way to the internet swaps it for its own, so websites never see it. Nobody can reach or hack the Dell over the internet just by knowing it.
+Where a MAC travels: only on the local network. Every router on the way to the internet swaps it for its own, so over IPv4 websites never see it. Nobody can reach or hack the Dell over the internet just by knowing it.
+
+Correction (Phase 2, Lesson 3): IPv6 is the exception. `networkctl status wlp3s0` shows `IPv6 Address Generation Mode: eui64`, which builds the second half of the IPv6 address from the MAC. That address is public, so websites reached over IPv6 can see the MAC inside it. Check: `ip -6 addr show wlp3s0 scope global` has `ff:fe` in the middle. Fix: `ipv6-privacy: true` in netplan (Lesson 4).
 
 The small, real risks:
 
@@ -668,7 +677,7 @@ Seen before: the error `cp: cannot stat '...': No such file or directory`. `cp` 
 
 ---
 
-## 15. My umask is `0002`. What if it were `0001` or any other number?
+## 16. My umask is `0002`. What if it were `0001` or any other number?
 
 Question: `umask` printed `0002`. What would `0001`, or any other value, do?
 
@@ -744,3 +753,235 @@ umask -S                           # same thing in letters: u=rwx,g=rwx,o=rx (wh
 Rules to remember:
 - umask only affects new files. Existing files keep their permissions, and `chmod` can always change them afterwards.
 - Permanent for me: a line like `umask 027` in `~/.bashrc`. For a service: `UMask=0002` in its systemd unit (Part 4 and Phase 3).
+
+---
+
+## 17. Can I SSH into the Dell from my office Wi-Fi if it's on?
+
+Question: If the Dell is on at home, can I SSH into it from the office?
+
+Answer: Not with the current setup. `ssh atrocity@192.168.1.11` only works on the home Wi-Fi. Being switched on isn't enough: the problem is reaching it.
+
+Why it fails from the office:
+
+- `192.168.1.11` is a private address. Every home and office reuses the `192.168.x.x` and `10.x.x.x` ranges. From the office, `192.168.1.11` means some office device, or nothing at all.
+- The home router faces the internet with one public IP, shared by every device in the house. Think of an apartment building: the public IP is the street address, the private IPs are flat numbers. From outside you only reach the front door.
+- The router blocks incoming connections by default. That's NAT (Network Address Translation) doing its job. It's also why the Dell is safe right now with password login still on.
+
+Ways in:
+
+| Option | How it works | Verdict |
+|---|---|---|
+| Tailscale (mesh VPN) | Dell and Acer both install it and join my private network ("tailnet"). Each device connects outward to Tailscale, so no router changes are needed. Then `ssh atrocity@<dell-tailscale-ip>`. | Best choice. Not exposed to the internet, works behind CGNAT, free for personal use. |
+| Port forwarding | Tell the router: send port 22 traffic to `192.168.1.11`. | Puts SSH on the public internet: bots start guessing passwords within minutes. The public IP can also change. Often impossible anyway (see CGNAT). |
+
+CGNAT (Carrier-Grade NAT): many ISPs (Jio, Airtel and others) don't give each home its own public IP. Many customers share one, so the router itself is behind another NAT run by the ISP. Port forwarding can't work then, because I don't control the ISP's NAT. Tailscale still works, since it only makes outgoing connections.
+
+Office side:
+
+- Office networks often block outgoing SSH (port 22). Tailscale usually gets through anyway, because it can fall back to relays over HTTPS (port 443).
+- Company policy: check before connecting from a work laptop or the office network to a personal server, and before installing VPN software on a work machine. A personal laptop is the safer choice.
+
+Before it can work at all:
+
+1. SSH keys, and password login turned off (Phase 2, Lesson 2). Do this before the Dell is reachable from anywhere but home.
+2. The Dell stays awake with the lid closed (Phase 2, Lesson 3). Right now closing the lid suspends it, and a sleeping server can't answer.
+3. Then add Tailscale (Phase 2, Lesson 7).
+
+A fixed LAN IP doesn't matter for Tailscale: it gives each device its own stable address (`100.x.y.z`) and a name.
+
+Check for CGNAT (Dell, at home):
+
+```bash
+curl -4 ifconfig.me      # the public IPv4 the internet sees for my home
+```
+
+`curl` fetches a web page and prints it. `ifconfig.me` replies with the IP my request came from. `-4` = IPv4 only. Compare it with the WAN / Internet IP on the router's admin page (usually `http://192.168.1.1`). Different, or the router's starts with `100.64`–`100.127` = CGNAT. Don't write either IP in these notes: the repo is public.
+
+---
+
+## 18. I typed a passphrase in `ssh-keygen` by mistake. What is it, and can I delete it?
+
+Question: Making the Dell key (`ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_dell -C "acer-to-dell"`), I typed something at the passphrase prompt without meaning to. What is it, and can I remove it?
+
+Answer: It's the key's passphrase, a password that encrypts the private key file. Nothing broke: the key pair was created (Dec 3, 02:03), the old `id_ed25519` is untouched, and Step 1 asks for a passphrase anyway.
+
+- It stays on the Acer. The Dell never sees it, and it has nothing to do with the Dell password.
+- It protects the key file. Without it, anyone who gets a copy of `id_ed25519_dell` (malware, a leaked backup) can log in to the Dell as me.
+- The cost is typing it when the key is used. Step 4 (ssh-agent) brings that down to once: the Windows agent keeps the unlocked key across reboots.
+
+Can I delete it: yes, if I know what I typed. `-p` changes it, and an empty new passphrase removes it:
+
+```powershell
+ssh-keygen -p -f $env:USERPROFILE\.ssh\id_ed25519_dell
+```
+
+```text
+Enter old passphrase:                              <- what I typed by mistake
+Key has comment 'acer-to-dell'
+Enter new passphrase (empty for no passphrase):    <- Enter = none
+Enter same passphrase again:                       <- Enter again
+Your identification has been saved with the new passphrase.
+```
+
+Only the lock on the file changes. The key inside stays the same, so the `.pub` still matches.
+
+First, check whether I remember it:
+
+```powershell
+ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell
+```
+
+`-y` prints the public key, worked out from the private key. To read the private key it has to unlock it, so it asks for the passphrase. Nothing shows while typing.
+
+| Result | Meaning | Next |
+|---|---|---|
+| `ssh-ed25519 AAAA... acer-to-dell` | I remember it | Keep it and go to Step 2 (recommended), or remove it with `-p` |
+| `incorrect passphrase supplied to decrypt private key` | Wrong, or a typo | Try again. Still wrong: make a new key |
+
+Forgotten passphrase: it can't be recovered or reset, because no copy of it exists anywhere. That's what makes it useful. Make the key again: `↑` to get the Step 1 command back, run it, and answer `y` to `Overwrite (y/n)?`. That's the one exception to "answer `n`": the prompt names `id_ed25519_dell`, which is brand new and not on the Dell yet. Any other name, answer `n`.
+
+---
+
+## 19. Why use PowerShell when I have Git Bash?
+
+Question: The steps use PowerShell, but I already have Git Bash. Can I use that instead?
+
+Answer: Yes, and for this course Git Bash is the better fit. It speaks the same language as the Dell, so there's no `$env:USERPROFILE` / `%USERPROFILE%` confusion: `~`, `ls`, `cat`, `nano`, `chmod` all work the same on both machines.
+
+The Acer has two separate SSH programs (checked Dec 8):
+
+| | Git Bash | Windows (PowerShell, cmd) |
+|---|---|---|
+| Program | `/usr/bin/ssh`, OpenSSH 10.5p1 | `C:\Windows\System32\OpenSSH\ssh.exe`, OpenSSH for Windows 9.5p2 |
+| Home folder | `~` = `/c/Users/ACER` | `C:\Users\ACER` |
+| Key files, `known_hosts`, `config` | Same folder: `C:\Users\ACER\.ssh` | Same folder |
+| Extras | `ssh-copy-id`, `nano`, `scp`, `ssh-agent` | `scp`, `ssh-agent` (a Windows service) |
+| ssh-agent | A normal program, started per window, gone when the window closes unless set up in `~/.bashrc` | A Windows service, keeps keys across reboots |
+| Used by | Me, in Git Bash | VS Code/Kiro Remote-SSH, Windows apps |
+
+So the keys, the trusted hosts and the `ssh dell` shortcut are shared. Only the agent differs: a key added to the Windows agent isn't visible to Git Bash's `ssh`, and the other way round.
+
+Choice for this course: Git Bash for everyday `ssh`, `scp` and `ssh-copy-id`. Set up the Windows agent later only if an editor's Remote-SSH needs it.
+
+Git Bash quirks to know:
+- `/c/Users/ACER` is Git Bash's way of writing `C:\Users\ACER`. Both refer to the same folder.
+- Paths with backslashes need quotes in Git Bash (`"C:\Users\ACER"`), or use forward slashes (`C:/Users/ACER`).
+- Commands on the Acer still act on the Acer. Git Bash only looks like Linux.
+
+---
+
+## 20. `ssh atrocity@192.168.1.11` times out. How do I find the Dell's IP?
+
+Question: SSH to `192.168.1.11` times out. How do I find out what the Dell's IP is now?
+
+Answer: The Dell's IP changed. It was back at `192.168.1.8`.
+
+The router hands out IPs with DHCP, like a hotel giving out room keys. The lease runs out after about a day. If the Dell was off or asleep when that happened, the router could give `.11` to another device and hand the Dell a different address when it came back. Timed out = nothing answered at the old address.
+
+How Kiro could find it without touching the Dell: Kiro runs on the Acer, and the Acer is on the same Wi-Fi. So it can ask the network from the Acer. The clue was the Dell's MAC prefix `10:5b:ad`, recorded in these notes from `ip addr` back in Assignment 1.
+
+How it was found, from the Acer:
+
+1. `ipconfig`: the Acer was at `192.168.1.4`, so it was on the home Wi-Fi. (At the office it would be on a different network, see doubt #17.)
+2. `ping 192.168.1.11`: `Request timed out`.
+3. Ping sweep, then `arp -a`: ping every address `192.168.1.1`–`254` once, so every device answers and lands in the Acer's ARP table. The entry with the Dell's MAC prefix `10-5b-ad` was at `192.168.1.8`.
+4. `ping 192.168.1.8` answered with `TTL=64`. Linux starts packets at TTL 64, Windows at 128, so it's a Linux machine.
+5. Port 22 at `.8` greeted with `SSH-2.0-OpenSSH_10.2p1 Ubuntu`. That's the Dell's SSH server.
+
+Why the MAC and not the IP: the IP is borrowed from the router and can change. The MAC is burned into the Wi-Fi card and stays the same. It's the reliable way to recognise a device on the LAN.
+
+Other ways to find it:
+
+- On the Dell's own screen: `hostname -I`.
+- The router's admin page (`http://192.168.1.1`): a list of connected devices with names, IPs and MACs.
+
+After finding it:
+
+- Update `HostName` in `~/.ssh/config`, or `ssh dell` keeps going to the old address.
+- The first login to the new address asks to confirm the fingerprint again. `known_hosts` stores keys by address, and `.8` isn't in it yet. Same fingerprint (`SHA256:uKb8...rXWE`) = same Dell.
+
+Stop it from happening again: a DHCP reservation in the router tells it "always give this MAC the same IP" (Phase 2, Lesson 3). It's moved twice now, so that's next.
+
+Commands are in [linux-commands.md](linux-commands.md), Phase 2, Lesson 1, "Finding the Dell's IP when SSH times out".
+
+---
+
+## 21. Is `192.168.1.8` the router's IP or my Wi-Fi IP?
+
+Question: Is `192.168.1.8` the router's address, or the Wi-Fi's?
+
+Answer: Neither. It's the Dell's own address on the home Wi-Fi network. The Wi-Fi network doesn't have one IP: every device on it gets its own, and the router hands them out.
+
+| Address | Whose | Changes? |
+|---|---|---|
+| `192.168.1.0/24` | The home Wi-Fi network itself: every address from `192.168.1.1` to `192.168.1.254` | No |
+| `192.168.1.1` | The router (gateway). Its admin page is `http://192.168.1.1`. | No |
+| `192.168.1.4` | The Acer | Can (DHCP) |
+| `192.168.1.8` | The Dell, on its Wi-Fi card `wlp3s0` | Can (DHCP): it was `.11` before |
+| Public IP | The router's address on the internet, from the ISP. Shared by every device at home. (`curl -4 ifconfig.me`, doubt #17) | Can, and is never written in these notes |
+
+Analogy: the Wi-Fi network is an apartment building, `192.168.1.1` is the reception desk (the router), and `.4` and `.8` are flat numbers. The public IP is the building's street address.
+
+Seeing it on each machine:
+
+- Dell: `ip route` shows `default via 192.168.1.1` (the router) and `src 192.168.1.8` (the Dell itself).
+- Acer: `ipconfig` shows `IPv4 Address 192.168.1.4` (the Acer itself) and `Default Gateway 192.168.1.1` (the router).
+
+---
+
+## 22. What is `dig`?
+
+Question: What does `dig` do? (Typed as "digf" at first. Typing `digf` on the Dell gives `Command 'digf' not found`, and Ubuntu usually suggests `dig`.)
+
+Answer: `dig` = Domain Information Groper. It asks DNS a question and prints the full answer, so I can see exactly what DNS said.
+
+DNS (Domain Name System) is the internet's phone book: it turns a name like `google.com` into an IP address. Computers connect to IPs, people remember names. Every `ping google.com`, `curl` or `apt update` does a DNS lookup first.
+
+```bash
+dig google.com
+```
+
+Main parts of the output:
+
+```text
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 41234
+;; QUESTION SECTION:
+;google.com.                    IN      A
+;; ANSWER SECTION:
+google.com.             300     IN      A       142.250.x.x
+;; Query time: 21 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+```
+
+| Part | Meaning |
+|---|---|
+| `status: NOERROR` | The lookup worked. `NXDOMAIN` = that name doesn't exist (typo, or a dead domain). `SERVFAIL` = the DNS server had a problem. |
+| `QUESTION` | What I asked: the `A` record (IPv4 address) for `google.com.` |
+| `ANSWER` | The reply: name, TTL, class, type, value |
+| `300` (TTL) | Time To Live: how many seconds this answer may be cached before asking again |
+| `A` | Record type. `A` = IPv4, `AAAA` = IPv6, `MX` = mail servers, `NS` = the servers in charge of the domain |
+| `Query time` | How long the answer took. Run it twice: the second one is much faster, because it comes from the cache. |
+| `SERVER` | Who answered. `127.0.0.53` = Ubuntu's local resolver (`systemd-resolved`), which forwards to the router or ISP. |
+
+`dig` vs the other lookup commands:
+
+| Command | Checks `/etc/hosts`? | Use it for |
+|---|---|---|
+| `getent hosts google.com` | Yes, first | "What will my programs actually connect to?" |
+| `resolvectl query google.com` | Yes | Asking Ubuntu's resolver, with a short summary |
+| `dig google.com` | No: talks to DNS directly | Debugging DNS itself: TTLs, record types, which server answered |
+
+So if a name is overridden in `/etc/hosts`, `getent` and `dig` can disagree. That's a useful clue when "it works in dig but not in my app".
+
+Handy forms:
+
+```bash
+dig +short google.com          # only the IP, no extra text
+dig +short google.com AAAA     # IPv6 instead
+dig @1.1.1.1 google.com        # skip my resolver and router, ask Cloudflare directly
+```
+
+`dig @1.1.1.1` answers "is my DNS broken, or the domain?". If the normal `dig` fails but `@1.1.1.1` works, the problem is my resolver or router.
+
+Missing? `sudo apt install bind9-dnsutils`. On Windows, the closest built-in tool is `nslookup google.com`.
