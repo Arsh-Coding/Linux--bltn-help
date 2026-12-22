@@ -4,6 +4,7 @@ My personal reference while turning an old Dell into a self-hosted development a
 Every command I learn goes here with what it does and why I'd use it.
 Questions and answers from my doubt sessions live in [linux-doubts.md](linux-doubts.md).
 Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administration](phase-1-linux-administration.md).
+Protecting the laptop that holds the Dell key: [acer-security.md](acer-security.md).
 
 ## My setup
 
@@ -18,7 +19,8 @@ Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administr
 | Dell hostname | atrocity-old-dell |
 | Dell prompt | `atrocity@atrocity-old-dell:~$` |
 | Dell LAN IP | `192.168.1.8`, reserved in the router since Dec 8 (Static DHCP, by Wi-Fi MAC). History: `.8` → `.11` on Nov 30 → back to `.8`. Lost it? See "Finding the Dell's IP" in Phase 2. |
-| Acer LAN IP | `192.168.1.4` |
+| Acer LAN IP | `192.168.1.12` since ~Dec 10 (was `.4`). DHCP, no reservation needed: it's the client, nobody connects to it. |
+| Internet | Airtel broadband, PPPoE, behind CGNAT (Dec 12): no inbound IPv4 from the internet. Each device has its own public IPv6. Path MTU 1480. |
 | Log in from the Acer | `ssh dell` (`HostName` in `~/.ssh/config` must match the current IP), or `ssh atrocity@192.168.1.8` |
 
 ## Roadmap progress
@@ -52,7 +54,7 @@ Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administr
     - [x] `remove` → `rc` state → `autoremove` → `purge`
     - [x] apt history, cache, snaps, getting lost output back from the logs
     - [x] Real cleanup: `modemmanager` purged with 7 dependencies, 18.9 MB freed
-- [ ] Phase 2: Networking and SSH ← in progress
+- [x] Phase 2: Networking and SSH (done Dec 23)
   - [x] Lesson 1: networking basics, install SSH, first login from the Acer (Nov 30). Left: confirm the fingerprint, install updates.
   - [x] Lesson 2: SSH keys, `~/.ssh/config`, turn off password login (Dec 7)
     - [x] Key made and installed, the Dell accepts it (`SHA256:cFDp...0Luk`, no passphrase)
@@ -65,16 +67,28 @@ Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administr
     - [x] Part 2: reserve `192.168.1.8` in the router (Static DHCP entry #1, no name field). Confirmed by the Part 4 reboot.
     - [x] Part 3: lid close = ignore (`logind.conf.d` drop-in)
     - [x] Part 4: reboot with the lid closed, `ssh dell` still works (Dec 10: up 5 min, `.8`, `Lid closed.` and no suspend)
-  - [ ] Lesson 4: networking tools: routes, DNS, ports, TCP vs UDP, public vs private IP ← in progress
-    - [ ] Part 1: troubleshooting ladder (`ping`, `curl -I`)
-    - [ ] Part 2: DNS (`resolvectl`, `getent hosts`, `dig`)
-    - [ ] Part 3: ports (`ss -tulpn`, `nc`, reach port 5000 from the Acer)
-    - [ ] Part 4: public vs private IP, IPv6, CGNAT check
-    - [ ] Part 5: the path (`ip route get`, `ip neigh`, `tracepath`)
-    - [ ] Part 6: HTTP with `curl` (`-I`, `-v`, timings)
-  - [ ] Lesson 5: firewall (UFW)
-  - [ ] Lesson 6: port forwarding and reverse proxies (concepts, safely)
-  - [ ] Lesson 7: reach the Dell from outside home (Tailscale). Needs Lessons 2 and 3 first. See doubt #17.
+  - [x] Lesson 4: networking tools: routes, DNS, ports, TCP vs UDP, public vs private IP (Dec 12)
+    - [x] Part 1: troubleshooting ladder (`ping`, `curl -I`): all 4 steps OK (Dec 12)
+    - [x] Part 2: DNS (`resolvectl`, `getent hosts`, `dig`): TTL countdown seen in the cache
+    - [x] Part 3: ports (`ss -tulpn`, `nc`): only port 22 faces the network. From the Acer: `Connection refused` with nothing listening, `Established connection` with `nc -l 5000` running. No firewall yet.
+    - [x] Part 4: public vs private IP: CGNAT confirmed (router WAN ≠ public IPv4). IPv6 public per device, no NAT.
+    - [x] Part 5: the path: 6 hops to Google's network, path MTU 1480 (PPPoE)
+    - [x] Part 6: HTTPS: TLS 1.3 with post-quantum key exchange, ~115 ms total
+  - [x] Lesson 5: firewall (UFW) (Dec 18)
+    - [x] Part 1: look first (`ufw status`, app profiles)
+    - [x] Part 2: deny incoming, allow SSH from `192.168.1.0/24`, enable
+    - [x] Part 3: test: port 5000 times out from the Acer, SSH answers, `UFW BLOCK` in the log (router IGMP noise)
+    - [x] Part 4: open and close a port. Deleted the SSH rule by mistake, restored it with `ufw insert 1` from an open session, then deleted the 5000 rule
+  - [x] Lesson 6: port forwarding and reverse proxies (Dec 19)
+    - [x] Part 1: router port forwarding: why CGNAT rules it out. No UPnP setting on the router's pages (Dec 19).
+    - [x] Part 2: SSH tunnel: direct = timed out (UFW), through `ssh -L` = `HTTP/1.0 200 OK`, the Dell's page
+    - [x] Part 3: reverse proxies: `Server: github.com`, `Server: cloudflare` + `CF-RAY ...-DEL`
+  - [x] Lesson 7: reach the Dell from outside home (Tailscale), Dec 23. See doubt #17.
+    - [x] Part 1: account + Tailscale on the Acer (Dec 19)
+    - [x] Part 2: Tailscale on the Dell, `tailscale up`: both machines `Connected`
+    - [x] Part 3: UFW rule for `tailscale0`, ping direct via the LAN, `ssh dell-ts` logs in (Dec 23)
+    - [x] Part 4: the real test: Acer on phone hotspot, `ssh dell-ts` works, direct over IPv6 (no relay)
+    - [x] Part 5: key expiry disabled (both machines), reboot test
 - [ ] Phase 3: Backend infrastructure (Git, Node.js, Nginx, PostgreSQL, MongoDB, Redis, PM2)
 - [ ] Phase 4: Docker and Docker Compose
 - [ ] Phase 5: Production deployment (Nginx, HTTPS, UFW, backups)
@@ -3030,6 +3044,762 @@ fi
 
 Then: `ssh dell`, `ssh dell "uptime"`, `scp file.txt dell:~/`.
 
+### Lesson 5: Firewall (UFW)
+
+Goal: block every incoming connection by default, allow only SSH from the home Wi-Fi, and prove it works. Lesson 4 showed why: any program listening on `0.0.0.0` was reachable from the whole Wi-Fi, and the Dell has a public IPv6 address.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Firewall | Rules that decide which network packets may enter or leave a machine |
+| netfilter | The packet-filtering part of the Linux kernel. It does the actual work. |
+| nftables / iptables | Tools that load rules into netfilter. On Ubuntu, `iptables` is a compatibility layer on top of nftables. |
+| UFW | Uncomplicated Firewall: Ubuntu's simple front end. I type `ufw allow 22/tcp`, it writes the netfilter rules. |
+| Inbound / outbound | Traffic arriving at / leaving the Dell |
+| Default policy | What happens to a packet that no rule matches |
+| Stateful | The firewall tracks connections (conntrack). Replies to connections the Dell started itself are let in automatically, so DNS, `apt update` and `curl` keep working under "deny incoming". |
+| allow | Let it in |
+| deny | Drop it silently. The sender hears nothing and gives up: `Connection timed out`. |
+| reject | Refuse it. The sender gets an error at once: `Connection refused`. |
+| limit | Allow, but block an address that opens 6 or more connections within 30 seconds. Slows down password-guessing bots. |
+| First match wins | Rules are checked top to bottom, and the first one that matches decides. `ufw status numbered` shows the order. |
+
+The plan:
+
+```text
+Default incoming:  deny     everything that arrives is dropped...
+Default outgoing:  allow    ...except replies to the Dell's own connections
+Exception:         TCP 22 from 192.168.1.0/24 only (home Wi-Fi)
+```
+
+- LAN-only SSH: `ssh dell` from the Acer keeps working, but nothing outside `192.168.1.x` can reach port 22. The rule is IPv4-only, so SSH over the public IPv6 address is blocked completely.
+- Tailscale (Lesson 7) will get its own rule for its own interface.
+
+Allowed without any rule (UFW's built-in rules in `/etc/ufw/before.rules` and `before6.rules`):
+
+| Built-in | Why |
+|---|---|
+| Loopback (`lo`) | Everything inside the Dell: `127.0.0.53` DNS, `localhost` connections |
+| Replies to the Dell's own connections | Stateful filtering |
+| DHCP replies (UDP 67 → 68, and DHCPv6) | Keeps the IP lease from the router |
+| Ping (ICMP echo request) | So `ping 192.168.1.8` still answers |
+| Essential ICMPv6 | IPv6 can't work without it (neighbour discovery, router adverts) |
+| mDNS (UDP 5353 multicast) | Local name discovery |
+
+#### Command reference
+
+| Command | What it does |
+|---|---|
+| `sudo ufw status verbose` | On or off, default policies, logging, every rule |
+| `sudo ufw status numbered` | Rules with their numbers, in the order they're checked |
+| `sudo ufw show added` | Rules added so far, as commands. Works before `enable`. |
+| `sudo ufw show listening` | Every listening port and the rule that applies to it |
+| `sudo ufw default deny incoming` | Default policy for inbound traffic |
+| `sudo ufw allow 22/tcp` | Port 22 from anywhere, IPv4 and IPv6 |
+| `sudo ufw allow from <net> to any port <p> proto tcp` | A port from one network only |
+| `... comment 'text'` | A note shown in `status`. Explains later why a rule exists. |
+| `sudo ufw deny` / `reject` / `limit <rule>` | The other actions |
+| `sudo ufw insert 1 <rule>` | Put a rule at the top |
+| `sudo ufw delete <number>` | Remove a rule by its number |
+| `sudo ufw delete <rule>` | Remove a rule by repeating it |
+| `sudo ufw enable` / `disable` | Switch on (and at every boot) / off |
+| `sudo ufw reload` | Re-read the rule files |
+| `sudo ufw reset` | Delete all rules and switch off. Keeps a backup of the old rule files. |
+| `sudo ufw logging low` / `medium` / `off` | How much gets logged. `low` = blocked packets. |
+| `sudo ufw app list` / `app info <name>` | Ready-made profiles from `/etc/ufw/applications.d/` |
+| `sudo iptables -S` | Every IPv4 rule UFW wrote into the kernel, printed as commands. `\| wc -l` counts them. `ip6tables -S` for IPv6. See doubt #25. |
+| `sudo iptables -S \| grep -- '--dport 22'` | Find one rule. `--` = "options end here", so grep searches for `--dport 22` instead of treating it as an option. |
+
+#### Part 1: Look first (read-only)
+
+```bash
+dpkg -l ufw                       # ii = installed (part of ubuntu-server). Missing: sudo apt install ufw
+sudo ufw status verbose           # Status: inactive
+grep IPV6 /etc/default/ufw        # IPV6=yes: every rule covers IPv4 and IPv6
+sudo ufw app list                 # OpenSSH
+sudo ufw app info OpenSSH         # Ports: 22/tcp
+```
+
+#### Part 2: Rules first, then switch on
+
+Lockout risk: if UFW starts without the SSH rule, `ssh dell` stops working. Rule first, enable second. Keep the current SSH session open. Fallback if it goes wrong: open the lid, log in at the Dell's console, `sudo ufw disable`.
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+sudo ufw show added               # read it: the SSH rule must be there
+```
+
+Optional safety net, like `netplan try`:
+
+```bash
+sudo systemd-run --unit=ufw-undo --on-active=5min /usr/sbin/ufw disable
+systemctl list-timers ufw-undo.timer     # shows when it fires
+```
+
+- `systemd-run --on-active=5min` = a one-off timer: in 5 minutes, systemd runs `ufw disable`. Locked out = wait 5 minutes and SSH works again.
+- Once everything works, cancel it: `sudo systemctl stop ufw-undo.timer`.
+
+Switch on:
+
+```bash
+sudo ufw enable                   # "Command may disrupt existing ssh connections. Proceed with operation (y|n)?"  y
+sudo ufw status verbose
+systemctl is-enabled ufw          # enabled = comes back at every boot
+```
+
+Expected:
+
+```text
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+```
+
+- The open SSH session survives: it's an existing connection, and the stateful rules let it carry on.
+- `deny (routed)` = the Dell doesn't pass traffic through for other machines. Matters later for Docker (Phase 4) and Tailscale (Lesson 7).
+- `New profiles: skip` = installing a package with a UFW profile doesn't open anything by itself.
+- Boot: `ENABLED=yes` is written to `/etc/ufw/ufw.conf`, and `ufw.service` loads the rules at boot.
+
+#### Part 3: Test it
+
+1. Acer, a new Git Bash window: `ssh dell`. Works = the SSH rule is right. Then cancel the safety net (`sudo systemctl stop ufw-undo.timer`).
+
+2. A blocked port, knocked from the street:
+
+```bash
+nc -l 5000                                                   # Dell, window A
+curl -v --connect-timeout 5 telnet://192.168.1.8:5000        # Acer, window B
+```
+
+- Before the firewall: `Established connection`. Now: `Connection timed out after 500x milliseconds`. `deny` dropped the knock without a word, so curl waited and gave up.
+- `--connect-timeout 5` = give up after 5 s instead of the default ~2 minutes.
+
+3. The inside door still works. Dell, a second `ssh dell` window, while `nc -l 5000` runs:
+
+```bash
+nc localhost 5000                 # type a line: it arrives. Loopback is never filtered.
+```
+
+4. The firewall's log:
+
+```bash
+journalctl -k --since "5 min ago" | grep "UFW BLOCK" | tail -n 3
+```
+
+```text
+[UFW BLOCK] IN=wlp3s0 OUT= MAC=<macs> SRC=192.168.1.12 DST=192.168.1.8 LEN=52 ... TTL=128 ... PROTO=TCP SPT=<port> DPT=5000 WINDOW=64240 RES=0x00 SYN URGP=0
+```
+
+| Field | Meaning |
+|---|---|
+| `IN=wlp3s0` | Arrived on the Wi-Fi interface |
+| `MAC=` | Both MAC addresses (keep out of the notes) |
+| `SRC` / `DST` | From the Acer, to the Dell |
+| `TTL=128` | Windows starts its packets at 128, Linux at 64: the sender is a Windows machine |
+| `PROTO=TCP SPT=... DPT=5000` | TCP, from the Acer's random port to port 5000 |
+| `SYN` | The first packet of the TCP handshake: someone trying to open a connection |
+
+- `-k` = kernel messages. The log is written by netfilter inside the kernel. `/var/log/ufw.log` has the same lines.
+- Expect some noise too: blocked broadcasts and multicast from other devices on the Wi-Fi (`DST=192.168.1.255`, `224.0.0.x`, `ff02::...`). Normal.
+
+#### Part 4: Opening and closing a port
+
+Open 5000 to the home Wi-Fi for a test, then remove it again. The same steps will open a test port for the Node.js API in Phase 3.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 5000 proto tcp comment 'nc test'
+sudo ufw status numbered
+```
+
+Repeat the knock from Part 3: `Established connection` again. Then remove the rule:
+
+```bash
+sudo ufw status numbered          # [ 2] 5000/tcp   ALLOW IN   192.168.1.0/24   # nc test
+sudo ufw delete 2                 # shows the rule, asks to confirm: y
+sudo ufw status numbered          # only the SSH rule left
+```
+
+- Numbers shift after each delete. Always list again before deleting the next one.
+- Never delete rule 1 (SSH) by mistake. Read the line it shows before answering `y`.
+
+Optional, deny vs reject:
+
+```bash
+sudo ufw reject from 192.168.1.0/24 to any port 5001 proto tcp comment 'reject test'
+```
+
+Acer: `curl -v --connect-timeout 5 telnet://192.168.1.8:5001` → `Connection refused`, without waiting. Remove it with `sudo ufw delete` afterwards.
+
+| | `deny` (drop) | `reject` |
+|---|---|---|
+| Sender sees | Nothing, then `timed out` | `Connection refused` at once |
+| Good for | Strangers: they learn nothing, and slow scans waste their time | Trusted networks: programs fail fast instead of hanging |
+
+#### Two layers, and what comes later
+
+Two separate protections, both worth having (defence in depth):
+1. The listen address: a program on `127.0.0.1` is an inside door, unreachable from the network even with no firewall.
+2. The firewall: even a program that listens on `0.0.0.0` by mistake stays unreachable unless a rule allows it.
+
+Coming later:
+- Phase 3: Node.js on 3000, databases on 5432 / 27017 / 6379. Databases on `127.0.0.1` only. The API gets a temporary LAN rule for testing, then sits behind Nginx.
+- Phase 4, Docker: ports published with `-p 8080:80` bypass UFW, because Docker inserts its own netfilter rules ahead of UFW's. Fix: publish to `127.0.0.1:8080:80`, or put rules in Docker's `DOCKER-USER` chain.
+- Lesson 7, Tailscale: `sudo ufw allow in on tailscale0`.
+- Phase 5: `sudo ufw allow 80,443/tcp` for Nginx, only when a site really needs to be reachable.
+
+Undo everything: `sudo ufw disable` (rules kept) or `sudo ufw reset` (rules deleted).
+
+#### My Lesson 5 results (Dec 18)
+
+```text
+dpkg -l ufw              ii  ufw  0.36.2-9build1
+sudo ufw status verbose  Status: inactive
+grep IPV6 /etc/default/ufw   IPV6=yes
+sudo ufw enable          Firewall is active and enabled on system startup
+sudo ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+```
+
+- `disabled (routed)` (not `deny`): the kernel's IP forwarding is off, so there's nothing to route. It changes once Docker or Tailscale switch forwarding on.
+- Tested from the Acer by Kiro (read-only probes, no login), firewall on, SSH rule in place: port 5000 → `Connection timed out after 5010 milliseconds` (before the firewall: `refused` or `Established`). Port 22 → sshd answered, offering `publickey`. Firewall works.
+- My own `curl telnet://192.168.1.8:5000` ran on the Dell, so it connected (`Established`) even with no rule for 5000. A machine talking to its own address goes through the loopback interface internally, and UFW never filters loopback. To test the firewall, the knock must come from another machine.
+- `systemd-run` the second time: `Unit ufw-undo.timer was already loaded`. Only one unit per name at a time. When the first timer fired (after 5 minutes, it ran `ufw disable`), the name was free again. That's also why `ufw enable` had to be run again.
+
+The `UFW BLOCK` lines:
+
+```text
+[UFW BLOCK] IN=wlp3s0 OUT= MAC=<macs> SRC=192.168.1.1 DST=224.0.0.1 LEN=32 TOS=0x00 PREC=0x00 TTL=1 ID=... DF PROTO=2
+```
+
+- From the router, every 15 s, to `224.0.0.1` ("all hosts on this network", a multicast address). `PROTO=2` = IGMP: the router asking "which multicast groups are you in?". `TTL=1` = never leaves the LAN. Harmless noise, blocked because no rule allows it.
+- `MAC=` holds 14 bytes: destination MAC (6), source MAC (6), and `08:00` = "an IPv4 packet follows".
+
+Mistake: I deleted the SSH rule.
+
+```text
+[ 1] 22/tcp     ALLOW IN  192.168.1.0/24   # SSH from home LAN
+[ 2] 5000/tcp   ALLOW IN  192.168.1.0/24   # nc test
+sudo ufw delete 1
+Deleting:
+ allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+Proceed with operation (y|n)? y
+```
+
+Then I also stopped the safety-net timer. Result, checked from the Acer: `ssh: connect to host 192.168.1.8 port 22: Connection timed out`. Open sessions kept working (established connections), new ones were dropped. See the troubleshooting log.
+
+### Lesson 6: Port forwarding and reverse proxies
+
+Goal: understand the three ways traffic gets passed along to a program that isn't directly reachable: router port forwarding (and why CGNAT rules it out), SSH tunnels (hands-on, safe), and reverse proxies (the Nginx setup for Phase 3 and 5).
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Port forwarding (router) | A router rule: "traffic arriving on my public address, port X, goes to this LAN device, port Y". Technically DNAT (Destination NAT): the router rewrites the destination address. |
+| UPnP / NAT-PMP | Protocols that let programs on the LAN open port forwards on the router by themselves (game consoles, torrent apps). Convenient, but any program can use it, including malware. |
+| Tunnel | A connection carried inside another connection. With SSH, other traffic rides inside the encrypted SSH connection. |
+| SSH local forward (`-L`) | "Open a port on my machine (the Acer). Whatever connects to it, carry it through SSH and deliver it to an address seen from the server (the Dell)." |
+| SSH remote forward (`-R`) | The reverse: "open a port on the server, deliver connections back to my side". How a machine behind CGNAT can be reached through a public server (doubt #24). |
+| SSH dynamic forward (`-D`) | A SOCKS proxy on my machine: programs that use it browse as if they were on the server. |
+| Proxy (forward proxy) | Sits in front of clients and talks to servers on their behalf. Office web proxies, VPN-like browsing. |
+| Reverse proxy | Sits in front of servers and takes requests on their behalf. Clients only ever talk to the proxy. Nginx, Caddy, Traefik, Cloudflare. |
+| Upstream / backend | The program behind the reverse proxy, e.g. Node.js on `127.0.0.1:3000` |
+| Virtual host | One web server, many sites. It picks the site from the `Host` header (HTTP) or the SNI name (HTTPS) the client sends. |
+| TLS termination | The reverse proxy handles HTTPS (certificates, encryption). The app behind it speaks plain HTTP on localhost. |
+| `X-Forwarded-For` | A header the proxy adds with the real client's IP, because the app only ever sees the proxy's address |
+
+Forward proxy vs reverse proxy:
+
+| | Forward proxy | Reverse proxy |
+|---|---|---|
+| Works for | The clients | The servers |
+| Who configures it | The client (browser proxy settings) | The site owner. Clients don't know it's there. |
+| Hides | Who the client is | What runs behind it (ports, apps, machines) |
+| Example | Office proxy, SSH `-D` | Nginx in front of my Node.js API |
+
+#### Part 1: Router port forwarding, and why it's out
+
+```text
+What port forwarding would do:
+
+Internet  ──>  router's public IPv4 : 2222   ──DNAT──>   Dell 192.168.1.8 : 22
+              (the router rewrites the destination, the Dell answers through the router)
+
+What my home actually has (CGNAT):
+
+Internet  ──>  Airtel's shared public IPv4  ──>  Airtel CGNAT (not mine)  ──>  my router 100.6.x.x  ──>  Dell
+                                                    ^ no forward here = the knock never reaches my router
+```
+
+- A router forward only works if the internet can reach the router. Under CGNAT it can't: the first NAT is Airtel's, and I have no control over it. So router port forwarding is ruled out for IPv4, whatever I set on the router.
+- That's fine. An open port to the internet is a target for every scanner. The ways in that work for me all connect outward from the Dell (doubt #24).
+- IPv6 has no NAT. There, the equivalent is a "pinhole" in the router's IPv6 firewall. Not needed: UFW on the Dell blocks inbound IPv6 anyway (Lesson 5).
+
+Read-only look at the router (`http://192.168.1.1`), changing nothing:
+- Find the "Port Forwarding" / "Virtual Server" / "NAT" page. It should be empty.
+- Find UPnP. On = any program on my Wi-Fi may open forwards. Under CGNAT those forwards lead nowhere for IPv4, so it's mostly harmless here, but switching it off is the safer default if nothing at home needs it (some games and consoles do).
+- Note in the notes only "empty / on / off", no addresses.
+
+#### Part 2: SSH tunnels (hands-on)
+
+The idea: reach a program on the Dell that listens on `127.0.0.1` only (an inside door), from the Acer, without opening any port in the firewall. The traffic enters through port 22, inside SSH, and sshd delivers it on the Dell's loopback.
+
+```text
+Acer browser ──> localhost:8080 ──(inside the SSH connection, port 22)──> sshd on the Dell ──> 127.0.0.1:8080 (python web server)
+```
+
+1. A tiny website on the Dell, inside door only:
+
+```bash
+python3 --version                                   # installed with Ubuntu Server
+mkdir -p ~/www
+echo "<h1>Hello from the Dell</h1>" > ~/www/index.html
+cd ~/www
+python3 -m http.server 8080 --bind 127.0.0.1        # leave it running. Ctrl + C stops it.
+```
+
+- `python3 -m http.server`: Python's built-in test web server. It serves the files of the folder it starts in, so it starts in `~/www`, which holds nothing private.
+- `--bind 127.0.0.1` = listen on the inside door only. Without it, it would bind to every address.
+- A development tool only: never as a real server.
+
+2. Check the door, Dell, a second `ssh dell` window:
+
+```bash
+sudo ss -tlnp | grep 8080          # LISTEN 127.0.0.1:8080 ... python3
+curl -s http://127.0.0.1:8080      # <h1>Hello from the Dell</h1>
+```
+
+3. From the Acer without a tunnel: blocked twice.
+
+```bash
+curl -v --connect-timeout 5 http://192.168.1.8:8080      # Connection timed out
+```
+
+- Layer 1: UFW drops it (timed out). Layer 2: even with no firewall, nothing listens on `192.168.1.8:8080`, so it would be refused.
+
+4. The tunnel, Acer, a new Git Bash window:
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 dell                 # no output, no prompt: the tunnel is open. Ctrl + C closes it.
+```
+
+- `-L 8080:127.0.0.1:8080` = `-L <Acer port>:<address as seen from the Dell>:<Dell port>`. `127.0.0.1` here means the Dell's own loopback, because the Dell resolves it.
+- `-N` = don't open a shell, just carry the tunnel.
+- Port 8080 was free on the Acer (checked Dec 18). If it says `bind: Address already in use`, pick another Acer port: `-L 18080:127.0.0.1:8080`, then use `localhost:18080`.
+
+5. Use it, Acer, another Git Bash window, or a browser:
+
+```bash
+curl -i http://localhost:8080      # HTTP/1.0 200 OK ... Server: SimpleHTTP/0.6 Python/3.x ... <h1>Hello from the Dell</h1>
+```
+
+Browser on the Acer: `http://localhost:8080`. The Dell's page, through a port the firewall never opened.
+
+6. Who does the Dell think asked? The python window shows one line per request:
+
+```text
+127.0.0.1 - - [18/Dec/2026 20:10:05] "GET / HTTP/1.1" 200 -
+```
+
+- The client address is `127.0.0.1`, not the Acer's `192.168.1.12`. From the web server's point of view, the request came from sshd on the same machine.
+- A reverse proxy has the same effect (Part 3): the app only sees the proxy. Hence `X-Forwarded-For`, and Express's `app.set('trust proxy', 1)` so `req.ip` shows the real client.
+
+7. Clean up: `Ctrl + C` in the tunnel window and in the python window.
+
+Optional: see a raw HTTP request (the `Host` header that virtual hosts depend on).
+
+```bash
+nc -l 127.0.0.1 8081                               # Dell
+ssh -N -L 8081:127.0.0.1:8081 dell                 # Acer, window 2
+curl -s http://localhost:8081/hello -H "X-Test: 1" # Acer, window 3 (it waits: nc never answers. Ctrl + C)
+```
+
+nc on the Dell prints exactly what curl sent:
+
+```text
+GET /hello HTTP/1.1
+Host: localhost:8081
+User-Agent: curl/8.x
+Accept: */*
+X-Test: 1
+```
+
+- `Host:` = the name the client typed. A reverse proxy reads it to pick the site: `api.example.com` → the API, `example.com` → the frontend, all on one IP and one port.
+- One `ssh` can carry several tunnels: `ssh -N -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 dell`.
+
+A permanent shortcut for a tunnel, in the Acer's `~/.ssh/config`:
+
+```text
+Host dell-web
+    HostName 192.168.1.8
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+    LocalForward 8080 127.0.0.1:8080
+```
+
+Then `ssh -N dell-web` opens the tunnel.
+
+Uses later:
+- Phase 3: open the PostgreSQL or MongoDB GUI on the Acer against the database on the Dell, while the database listens on `127.0.0.1` only: `ssh -N -L 5432:127.0.0.1:5432 dell`.
+- Admin dashboards (Grafana, Docker UIs) without opening their ports.
+- The catch: anyone who can SSH in can reach every inside door. One more reason keys-only SSH matters. sshd can switch tunnels off per user (`AllowTcpForwarding no`), for example for the `deploy` account later.
+
+#### Part 3: Reverse proxies (concept, built in Phase 3)
+
+```text
+                  Wi-Fi or internet
+                         |
+                 [ Nginx :80 / :443 ]        the one public door (UFW allows 80, 443)
+                  /        |        \
+   Host: example.com   Host: api.example.com   /static/...
+        |                  |                      |
+ React build files   Node.js 127.0.0.1:3000   files on disk
+                           |
+                  MongoDB 127.0.0.1:27017     inside door only
+```
+
+What a reverse proxy does for my apps:
+
+| Job | What it means |
+|---|---|
+| One public door | Only 80 and 443 open in the firewall. Apps stay on `127.0.0.1`. |
+| Routing | By name (`Host` header / SNI) or by path (`/api/` → Node, `/` → React) |
+| TLS termination | HTTPS certificates live in one place (Let's Encrypt, Phase 5). Apps speak plain HTTP on localhost. |
+| Static files | Serves the React build directly, faster than Node |
+| Hides the backend | Visitors never see port 3000 or which framework runs it |
+| Load balancing | Several copies of the API behind one name |
+| Protection | Rate limits, request size limits, timeouts, before anything reaches my code |
+
+A preview of the Nginx config I'll write in Phase 3 (read only, nothing to install yet):
+
+```nginx
+server {
+    listen 80;
+    server_name api.dell.home;                     # the virtual host: matched against the Host header
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;          # the upstream: my Node.js API on the inside door
+        proxy_set_header Host $host;               # pass on the name the client asked for
+        proxy_set_header X-Real-IP $remote_addr;   # the client's real IP
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme; # http or https, so the app builds correct links
+    }
+}
+```
+
+Reverse proxies in the wild (Dell or Acer):
+
+```bash
+curl -sI https://github.com | grep -iE "^(server|via|x-served-by)"
+curl -sI https://www.cloudflare.com | grep -iE "^(server|cf-ray)"
+```
+
+- `server:` names the proxy or web server in front, not the app behind it. `cf-ray` = the request went through Cloudflare's reverse proxy.
+- Cloudflare Tunnel (the CGNAT-friendly way to publish a site, Phase 5) is a reverse proxy at Cloudflare's edge, reached by a connection the Dell opens outward. Port forwarding turned inside out.
+
+#### My Lesson 6 results (Dec 19)
+
+Part 1: no UPnP setting found on the router's pages. Common on ISP-supplied routers: it's either missing, always on, or under a page like Advanced / NAT / Application. Under CGNAT it can't open anything to the internet over IPv4 anyway. A discovery probe from the Acer (SSDP, the protocol UPnP devices answer on, UDP 1900) hung in Kiro's shell, so it's still unknown whether the router speaks UPnP. Not worth chasing.
+
+Part 2:
+
+```text
+D (Acer, no tunnel):  curl -v --connect-timeout 5 http://192.168.1.8:8080
+                      * Connection timed out after 5011 milliseconds         <- UFW dropped it
+A (Dell, python):     Serving HTTP on 127.0.0.1 port 8080 (http://127.0.0.1:8080/) ...
+                      127.0.0.1 - - [19/Dec/2026 19:05:20] "GET / HTTP/1.1" 200 -
+C (Acer, tunnel):     ssh -N -L 8080:127.0.0.1:8080 dell   -> typed "hello", then the prompt came back = tunnel closed
+```
+
+- The `hello` typed in windows A and C went nowhere. `python3 -m http.server` and `ssh -N` don't read the keyboard. The terminal only echoes what I type. (Unlike `nc`, which sends every line.)
+- One request reached python, from `127.0.0.1`. It could have been window B's `curl` on the Dell or a request through the tunnel: the server can't tell them apart. That's the point of Part 2 (and of `X-Forwarded-For` behind a reverse proxy).
+- Prove it was the tunnel: mark the request. With the tunnel open in C (don't type there), in D: `curl -i http://localhost:8080/index.html`. python logs `"GET /index.html HTTP/1.1" 200 -`, still from `127.0.0.1`. The earlier request was `GET /`, so the path tells them apart. (First plan was `?from=acer`, but quotes and `?` caused paste trouble, see the troubleshooting log.)
+
+Through the tunnel (Dec 19, 19:22):
+
+```text
+D (Acer):  curl -i http://localhost:8080/index.html
+HTTP/1.0 200 OK
+Server: SimpleHTTP/0.6 Python/3.14.4
+Date: Sat, 19 Dec 2026 19:22:07 GMT
+Content-type: text/html
+Content-Length: 29
+Last-Modified: Sat, 19 Dec 2026 19:04:25 GMT
+
+<h1>Hello from the Dell</h1>
+```
+
+- Same port 8080: straight to `192.168.1.8:8080` = timed out (firewall), via `localhost:8080` + the tunnel = the page. No firewall rule was opened. The request travelled inside port 22.
+- `HTTP/1.0`: python's test server speaks the old version (one request per connection). Nginx and Node speak HTTP/1.1 and HTTP/2.
+- `Server: SimpleHTTP/0.6 Python/3.14.4` announces the exact software and version, which helps attackers look up known bugs. A reverse proxy hides that (`server_tokens off;` in Nginx).
+- `Content-Length: 29` = the file's size: 28 characters + the newline `echo` added. `Last-Modified` = when `echo` wrote the file (19:04:25). `Date` is always GMT (UTC).
+
+Part 3, reverse proxies in the wild:
+
+```text
+curl -sI https://github.com          ->  Server: github.com
+curl -sI https://www.cloudflare.com  ->  Server: cloudflare
+                                         CF-RAY: <request id>-DEL
+```
+
+- `Server: github.com`: GitHub's own edge answers and says nothing about what runs behind it (no `via`, no `x-served-by`). Hiding the backend, as a reverse proxy should.
+- `CF-RAY`: Cloudflare's ID for this one request (support quotes it on error pages). The suffix is the airport code of the Cloudflare data centre that served it: `DEL` = Delhi, the nearest edge. The same reverse proxy runs in hundreds of cities, and each visitor reaches the closest.
+
+### Lesson 7: Tailscale (reach the Dell from outside home)
+
+Goal: `ssh` to the Dell from anywhere (office, phone hotspot) without opening any port to the internet. CGNAT rules out port forwarding (Lesson 4), so both machines connect outward to Tailscale, and Tailscale links them.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| VPN | Virtual Private Network: an encrypted network laid over another network (the internet) |
+| Hub-and-spoke VPN | Classic setup: every device connects to one central VPN server, and all traffic passes through it |
+| Mesh VPN | Every device connects directly to every other. No central server in the traffic path. Tailscale and ZeroTier work this way. |
+| WireGuard | The modern, small, fast VPN protocol Tailscale is built on. Runs over UDP. Each device has a key pair, much like SSH keys. |
+| Tailnet | My private Tailscale network: every device signed in with my account |
+| Coordination server (control plane) | Tailscale's servers: they log devices in, hand out addresses and public keys, and tell each device how to find the others. They never see the traffic itself. |
+| Data plane | The actual encrypted traffic, device to device |
+| NAT traversal (hole punching) | Both devices send UDP packets toward each other at the same moment. Each NAT sees an outgoing packet and lets the other side's reply in. Works through most NATs, CGNAT often included. |
+| DERP relay | Tailscale's relay servers. When a direct path can't be found, traffic bounces through the nearest one, still end-to-end encrypted. Works over HTTPS (TCP 443), so it gets through strict networks. |
+| Tailscale IP | Each device gets a fixed address in `100.64.0.0/10` (the shared CGNAT range, reused because ordinary networks don't use it), plus an IPv6 one in `fd7a:115c:a1e0::/48` |
+| `tailscale0` | The virtual network interface Tailscale creates on Linux |
+| MagicDNS | Devices reachable by name inside the tailnet: `ssh atrocity@atrocity-old-dell` |
+| Key expiry | Device logins expire after 180 days by default. The device then drops off the tailnet until someone logs it in again. |
+| ACLs (access controls) | Tailnet-wide rules for which device may reach which. Default: all my devices can reach each other. |
+
+How it fits my setup:
+
+```text
+  Acer at the office                                  Dell at home (behind Airtel CGNAT)
+  tailscaled  ──outbound──>  Tailscale coordination  <──outbound──  tailscaled
+       \                     (keys, addresses only)                    /
+        \______________ WireGuard, UDP, end-to-end encrypted ________/
+                  direct if hole punching works, otherwise via a DERP relay
+  ssh atrocity@<dell-tailscale-ip>  ──>  tailscale0 on the Dell  ──>  sshd (still asks for my key)
+```
+
+- Nothing on the router changes, and UFW still blocks everything from the internet. The Dell only makes outgoing connections.
+- Two layers of keys: WireGuard decides which devices may join the tailnet, my SSH key decides who may log in.
+- Trust: the account logs in through Google, Microsoft or GitHub. Tailscale's servers know my device names, Tailscale IPs and public IPs, but can't read the traffic. Free on the Personal plan.
+- Work devices: check company policy before installing VPN software on a work laptop, or connecting from the office network (doubt #17).
+
+Tailscale SSH vs my own SSH: Tailscale can replace sshd's login with its own (`tailscale up --ssh`, logins approved by the Tailscale account). Not using it: my keys-only OpenSSH from Lesson 2 keeps working the same at home and away, and doesn't depend on Tailscale's login.
+
+#### Part 1: Account and the Acer
+
+1. Acer browser: `https://tailscale.com/download` → Windows → install. Or from the Acer: `winget install tailscale.tailscale` (in PowerShell).
+2. The Tailscale icon in the taskbar tray → Log in → pick Google / Microsoft / GitHub. This account owns the tailnet.
+3. Check in Git Bash:
+
+```bash
+tailscale status          # one line: the Acer, with its 100.x.y.z address
+tailscale ip -4           # the Acer's Tailscale IPv4
+```
+
+If `tailscale: command not found`: `"/c/Program Files/Tailscale/tailscale.exe" status`, or open a new Git Bash window (the installer updates `PATH`, which only new windows see).
+
+#### Part 2: The Dell
+
+Read the install script before running it. `curl ... | sh` runs whatever the server sends, unseen. Downloading first means I can look.
+
+```bash
+curl -fsSL https://tailscale.com/install.sh -o ~/tailscale-install.sh
+less ~/tailscale-install.sh                 # q to quit. Look for: the OS detection, "apt-get install tailscale", the pkgs.tailscale.com repo
+sh ~/tailscale-install.sh                   # asks for the sudo password when it needs root
+rm ~/tailscale-install.sh
+```
+
+- What it does on Ubuntu: detects the version (`resolute`), adds Tailscale's signing key in `/usr/share/keyrings/` and the repo in `/etc/apt/sources.list.d/tailscale.list`, then `apt-get install tailscale`. Updates come with `apt upgrade` from then on.
+- Check:
+
+```bash
+apt policy tailscale                        # installed version, from pkgs.tailscale.com
+cat /etc/apt/sources.list.d/tailscale.list
+systemctl status tailscaled                 # active (running), enabled
+```
+
+Log the Dell in:
+
+```bash
+sudo tailscale up
+```
+
+- It prints `To authenticate, visit: https://login.tailscale.com/a/<code>`. Select the link in the SSH window on the Acer, copy, open in the Acer's browser, approve with the same account. Copy-paste from the Dell is one of the perks of SSH.
+- The command finishes by itself once approved.
+
+```bash
+tailscale status                            # both devices: the Dell and the Acer
+tailscale ip -4                             # the Dell's Tailscale IPv4, 100.x.y.z
+ip addr show tailscale0                     # the new interface
+sudo ss -tulpn | grep tailscaled            # tailscaled's own UDP port, 41641 by default
+```
+
+`tailscale status` columns: Tailscale IP, device name, account, OS, and state (`-` = idle, `active; direct <ip:port>` = talking directly, `active; relay "del"` = via a DERP relay).
+
+#### Part 3: Firewall and SSH over the tailnet
+
+UFW still drops everything that isn't SSH from `192.168.1.0/24`. Packets over Tailscale arrive on `tailscale0` from a `100.x` address, so they're dropped too. Tailscale doesn't add allow rules for UFW by itself ([tailscale issue #9084](https://github.com/tailscale/tailscale/issues/9084)). One rule, SSH only:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 22 proto tcp comment 'SSH over Tailscale'
+sudo ufw status numbered
+```
+
+```text
+[ 1] 22/tcp              ALLOW IN    192.168.1.0/24     # SSH from home LAN
+[ 2] 22/tcp on tailscale0 ALLOW IN    Anywhere           # SSH over Tailscale
+[ 3] 22/tcp (v6) on tailscale0 ALLOW IN Anywhere (v6)   # SSH over Tailscale
+```
+
+- `in on tailscale0` = only packets arriving through Tailscale. The Wi-Fi and the public IPv6 stay closed.
+- Adding a rule can't lock me out. The LAN rule stays.
+- Optional: `sudo ufw allow 41641/udp comment 'Tailscale direct'` helps direct connections from some networks. Usually not needed: hole punching works through the stateful firewall because the Dell sends first.
+
+From the Acer (still at home):
+
+```bash
+tailscale ping atrocity-old-dell            # "pong from atrocity-old-dell (100.x.y.z) via 192.168.1.8:41641 in 5ms" = direct over the LAN
+ssh atrocity@<dell-tailscale-ip>            # first time: fingerprint question again. Must be SHA256:uKb8...rXWE
+```
+
+Then a shortcut in the Acer's `~/.ssh/config` (Git Bash: `nano ~/.ssh/config`), next to `Host dell`:
+
+```text
+Host dell-ts
+    HostName <dell-tailscale-ip>
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+```
+
+- `ssh dell` = over the home Wi-Fi, `ssh dell-ts` = over Tailscale, works anywhere.
+- The MagicDNS name (`atrocity-old-dell`) works as `HostName` too. The IP keeps working even if MagicDNS is switched off.
+- The fingerprint question appears once per new name or address, because `known_hosts` stores keys by address. Same Dell, same `uKb8...rXWE`.
+
+#### Part 4: The real test, away from home
+
+1. Phone: switch on its mobile hotspot. Acer: disconnect from the home Wi-Fi, join the hotspot.
+2. Acer, Git Bash:
+
+```bash
+ssh -o ConnectTimeout=8 dell     # times out: 192.168.1.8 doesn't exist on the phone's network
+tailscale ping atrocity-old-dell # "via DERP(del)" (relay) or "via <public ip:port>" (direct, hole punched)
+ssh dell-ts                      # logged in, from outside home
+```
+
+3. On the Dell (in that session): `echo $SSH_CONNECTION` → starts with the Acer's `100.x` Tailscale address, not `192.168.1.12`.
+4. Back on the home Wi-Fi afterwards.
+
+`tailscale netcheck` on either machine reports the NAT type, IPv4/IPv6 support and the nearest DERP relay with its latency. `MappingVariesByDestIP: true` = a harder NAT for hole punching, so relays are more likely.
+
+#### Part 5: Server hygiene
+
+1. Key expiry off for the Dell: `https://login.tailscale.com/admin/machines` → the Dell's `...` menu → Disable key expiry. Otherwise, after 180 days the Dell drops off the tailnet, and logging it back in needs someone at home. Leave expiry on for laptops (the Acer), which are easier to lose.
+2. Survives a reboot:
+
+```bash
+systemctl is-enabled tailscaled             # enabled
+sudo reboot
+```
+
+Acer, ~30 s later: `ssh dell-ts`. Then `tailscale status` on the Dell.
+
+3. Keep it simple for now: no exit node, no subnet router, no Tailscale SSH, default ACLs (my devices only). Each can be added later on purpose.
+
+Undo: `sudo tailscale down` (disconnect), `sudo tailscale logout` (leave the tailnet), `sudo apt purge tailscale` and `sudo rm /etc/apt/sources.list.d/tailscale.list` (uninstall), `sudo ufw delete` the tailscale0 rules, remove the device in the admin console.
+
+Privacy for the notes: the tailnet name (`<something>.ts.net`), the account e-mail and login links stay out of the repo. Tailscale IPs only work inside my tailnet, but write them as `<dell-tailscale-ip>` anyway. See doubt #25.
+
+#### My Lesson 7 results (Dec 19)
+
+Parts 1–2: Tailscale 1.106.6 on both machines, same account. Admin console → Machines: `acer-alg` (Windows 11 26H2) and `atrocity-old-dell` (Linux 7.0.0-48-generic), both `Connected`.
+
+Part 3, firewall (Dell):
+
+```text
+[ 1] 22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+[ 2] 22/tcp on tailscale0       ALLOW IN    Anywhere                   # SSH over Tailscale
+[ 3] 22/tcp (v6) on tailscale0  ALLOW IN    Anywhere (v6)              # SSH over Tailscale
+```
+
+- One command gave two rules: UFW adds the IPv6 copy itself (`IPV6=yes`).
+
+Wrong machine again: `tailscale ping atrocity-old-dell` on the Dell → `<dell-tailscale-ip> is local Tailscale IP` (the Dell pinging itself). `ssh atrocity@<dell-tailscale-ip>` on the Dell → `Could not resolve hostname \302\203100...`: the invisible pasted character (U+0083) again, glued to the address, so ssh read it as a host name. Both belong on the Acer.
+
+Checked from the Acer by Kiro (read-only, nothing saved to `known_hosts`, no login):
+
+```text
+tailscale status
+<acer-tailscale-ip>   acer-alg           <account>  windows  -
+<dell-tailscale-ip>   atrocity-old-dell  <account>  linux    -
+tailscale ping -c 3 <dell-tailscale-ip>
+pong from atrocity-old-dell (<dell-tailscale-ip>) via 192.168.1.8:41641 in 80ms
+ssh -v ... atrocity@<dell-tailscale-ip>
+debug1: Server host key: ssh-ed25519 SHA256:uKb8/UQSTd2MrIOTEaXcDDhXXkNH7Lnf4pD57z/rXWE
+debug1: Authentications that can continue: publickey
+```
+
+- `via 192.168.1.8:41641` = direct path: both machines are on the home Wi-Fi, so Tailscale found the LAN route, port 41641 = tailscaled's UDP port. No relay.
+- 80 ms for the first pong includes setting up the WireGuard session. Repeat pings over the LAN should be a few ms.
+- The `-` in the last column of `tailscale status` = idle (no traffic right then).
+- Same host key fingerprint as over the Wi-Fi (`uKb8...rXWE`), and sshd offers only `publickey`. The Lesson 5 rule for `tailscale0` works.
+
+First login from the Acer: `ssh atrocity@<dell-tailscale-ip>` → `Permission denied (publickey).`
+
+- Cause: no key the Dell knows was offered. `~/.ssh/config` only has `Host dell`, and its `IdentityFile` applies only when I type `dell`. For a bare IP, ssh tries the default names (`id_rsa`, `id_ecdsa`, `id_ed25519`...). `id_ed25519_dell` isn't one of them, and the old `id_ed25519` isn't in `authorized_keys`.
+- Check without connecting: `ssh -G <host>` prints the settings ssh would use, after reading the config. `ssh -G atrocity@<dell-tailscale-ip> | grep identityfile` → only default names. `ssh -G dell | grep identityfile` → `~/.ssh/id_ed25519_dell`.
+- No fingerprint question this time: `known_hosts` already had the address. `ssh-keygen -l -F <dell-tailscale-ip>` → `SHA256:uKb8...rXWE`, the right Dell.
+- Fix: `ssh -i ~/.ssh/id_ed25519_dell atrocity@<dell-tailscale-ip>` once, then the `Host dell-ts` block so `ssh dell-ts` picks the key by itself.
+- Good sign: the firewall and the server did exactly their job. A wrong key gets refused over Tailscale too.
+
+`ssh dell-ts` → `Could not resolve hostname dell-ts: Name or service not known`:
+
+- Cause: the `Host dell-ts` block had never been saved. The Acer's `~/.ssh/config` (last changed Dec 8) only had `Host dell`. With no matching block, ssh treats the name as a real host name and asks DNS, which has never heard of it.
+- The clue in the message: "resolve hostname" = ssh is looking up a name. A config block would have replaced the name with its `HostName` first.
+- Check without connecting: `ssh -G dell-ts | grep hostname` → `hostname dell-ts` (no block) vs `hostname <dell-tailscale-ip>` (block found).
+- Fix (Kiro, Dec 19, with a backup in `~/.ssh/config.bak`): appended the block. `ssh -G dell-ts` now shows the Tailscale IP, `atrocity` and `id_ed25519_dell`.
+- In nano, the block only lands in the file after `Ctrl + O`, `Enter`. `Ctrl + X` alone asks to save, and `N` throws it away. Check afterwards with `cat ~/.ssh/config`.
+
+Part 3 done (Dec 23): `ssh dell-ts` logs straight in.
+
+Part 4, away from home (Acer on the phone's hotspot, Dec 22 19:51 UTC):
+
+```text
+ssh -o ConnectTimeout=8 dell
+ssh: connect to host 192.168.1.8 port 22: Connection timed out
+tailscale ping atrocity-old-dell
+pong from atrocity-old-dell (<dell-tailscale-ip>) via [<dell-public-ipv6>]:41641 in 117ms
+ssh dell-ts
+Welcome to Ubuntu 26.04.1 LTS ...
+Last login: ... from <acer-tailscale-ip>
+```
+
+- `ssh dell` timed out: `192.168.1.8` is a private address of the home Wi-Fi. On the phone's network nobody has it, so the packets went nowhere. Timed out (no answer), not refused.
+- `via [<dell-public-ipv6>]:41641` = a direct connection, no DERP relay. The phone's mobile network has IPv6, and the Dell has its own public IPv6 address (Lesson 4). CGNAT only affects IPv4, so Tailscale took the IPv6 path straight to the Dell's tailscaled port.
+- Why UFW let it in without a rule for 41641: hole punching. Both sides sent UDP to each other at the same moment. The Dell's outgoing packet created a connection-tracking entry, so the Acer's packets counted as replies. Stateful firewalls on both ends (UFW, the router's IPv6 firewall, the phone network) allow replies. Unsolicited traffic is still dropped.
+- 117 ms = mobile network latency. The traffic is still WireGuard-encrypted end to end. The IPv6 address is only the road it travels on.
+- The full IPv6 address in the output is built from the Wi-Fi MAC (EUI-64, Lesson 4), so it stays out of these notes.
+
+Part 5 (Dec 23): key expiry disabled in the admin console, for both machines.
+
+- Dell: right. It sits at home unattended, and an expired login would cut it off until someone logs it in again from home.
+- Acer: a trade-off. With expiry on, a lost laptop drops off the tailnet by itself within 180 days, and re-login every 180 days is one browser click at the Acer. With it off, a lost laptop stays in the tailnet until I remove it in the admin console. My choice for now: off, with "remove the device" in the lost-laptop steps ([acer-security.md](acer-security.md), Fix 4). To switch it back: admin console → `acer-alg` → `...` → Enable key expiry.
+- Reboot test: `sudo reboot` on the Dell, then `ssh dell-ts` from the Acer about 30 s later. tailscaled is `enabled`, so it reconnects by itself at boot.
+
 ### Phase 2 to-do list
 
 Things already found that we'll handle here:
@@ -3246,6 +4016,47 @@ Status: solved. Logged in as `atrocity@atrocity-old-dell`.
 - Fix: `ls -l /etc/netplan/` to see the real name, and `sudo grep -l enp2s0 /etc/netplan/*.yaml` to find the file with the Ethernet config.
 - Lesson: look before you act. Use `Tab` to complete paths, so you only ever type names that really exist.
 - Status: solved. My Ethernet config is in `/etc/netplan/00-installer-config.yaml` (the name Ubuntu's server installer, "subiquity", uses).
+
+### Deleted the SSH rule: `ssh dell` → `Connection timed out`
+
+- Seen (Dec 18): Lesson 5, Part 4. Ran `sudo ufw delete 1` to remove the test rule, but rule 1 was SSH (the test rule was 2). Confirmed with `y`. Then stopped the `ufw-undo` safety timer. From the Acer: `ssh: connect to host 192.168.1.8 port 22: Connection timed out`.
+- Why open sessions survived: UFW lets established connections continue. Only new connections hit the rules.
+- Fix, from a session that's still open:
+
+```bash
+sudo ufw insert 1 allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+sudo ufw status numbered       # [1] 22/tcp ..., [2] 5000/tcp ...
+```
+
+  Then a new Git Bash window on the Acer: `ssh dell`.
+- No session left: open the lid, log in at the console, run the same `insert` command (or `sudo ufw disable`).
+- Lessons:
+  - `ufw delete` prints the rule it's about to delete. Read that line before `y`.
+  - Keep the safety timer running until every change is tested from a new window, not just until the first test passes.
+  - Run `ufw status numbered` right before every delete. Numbers shift.
+- Status: solved (Dec 18). Ran `insert 1` from an SSH window that was still open, then `delete 2` (it printed `port 5000 ... nc test`). Final rules: only `[1] 22/tcp ALLOW IN 192.168.1.0/24`. Checked from the Acer: port 22 answers again (`publickey`), port 5000 times out.
+- Why the open window saved me: it was connected before the rule was deleted, and UFW lets established connections continue. Keeping one session open during firewall changes is exactly for this.
+
+### `bash: $'\302\203curl': command not found`, and a `>` prompt
+
+- Seen (Dec 19, Git Bash on the Acer): pasted `curl -i "http://localhost:8080/?from=acer"`. It showed as `ccurl` and failed. Pressing `↑` and `Enter` repeated the same broken line.
+- Meaning of `$'\302\203curl'`: bash prints names with unusual bytes in `$'...'` form, as octal numbers. `\302\203` = the two UTF-8 bytes of U+0083, an invisible control character. It came in with the paste, glued to the front of `curl`.
+- Rule: `command not found` with `$'\...'` = a hidden character. Clear the line (`Ctrl + C`) and type the command by hand.
+- The `>` after `curl -i "http://localhost:8080/`: an opening `"` with no closing one. bash waits for the rest of the command and shows its continuation prompt (PS2, `>`), same as PowerShell's `>>`. Everything typed there (`hello world`) becomes part of the string. `Ctrl + C` cancels.
+- Avoid quotes and `?` when typing by hand: `curl -i http://localhost:8080/index.html`.
+
+### Pasted text shows up as `[200~sudo ...~`
+
+- Seen (Dec 18): `[200~sudo: command not found` and `^[[200~nc -l 5000`.
+- Cause: bracketed paste. The terminal wraps pasted text in invisible markers (`ESC [200~` ... `ESC [201~`) so the shell knows it was pasted, not typed. When the shell isn't ready for them (just after `Ctrl + C`, or while a program owns the screen), the markers become part of the command.
+- Fix: `Ctrl + C` to clear the line, paste again at a clean prompt. Or type the command.
+
+### `Command 'powershell' not found, but can be installed with: sudo snap install powershell`
+
+- Seen (Dec 12): Lesson 4, Part 3. Ran the Acer's test command (`powershell ... Test-NetConnection ...`) in the SSH window, so on the Dell.
+- Cause: the wrong machine again (like the nano/sshd_config.d entry below). PowerShell is a Windows program. Ubuntu offers to install a Linux version, which isn't the point here. Don't install it.
+- Fix: run Acer commands in a Git Bash window whose prompt is `ACER@Acer-Alg MINGW64`. Or use a command that exists on both: `curl -v telnet://192.168.1.8:5000`.
+- Habit: before pasting, read the prompt.
 
 ### nano: `Error writing C:/Program Files/Git/etc/ssh/sshd_config.d/00-keys-only.conf: No such file or directory`
 
@@ -3687,14 +4498,121 @@ tracepath -n 8.8.8.8          # every hop to Google's DNS (-n = no name lookups)
 ```bash
 curl -I https://google.com        # headers only: HTTP/2 301, location: https://www.google.com/
 curl -IL https://google.com       # -L = follow redirects to the final answer
-curl -sv -o /dev/null https://google.com 2>&1 | grep -E "Connected to|SSL connection|subject:|issuer:|< HTTP"
-curl -s -o /dev/null -w "dns %{time_namelookup}s  connect %{time_connect}s  tls %{time_appconnect}s  total %{time_total}s\n" https://google.com
+curl -sv -o /dev/null https://google.com 2>&1 | grep -E "Established connection|Connected to|SSL connection|subject:|issuer:|< HTTP"
+curl -s -o /dev/null -w "dns %{time_namelookup}s  connect %{time_connect}s  tls %{time_appconnect}s  first byte %{time_starttransfer}s  total %{time_total}s\n" https://google.com
 ```
 
 - `-I` = a HEAD request (headers, no body). `-v` = verbose: the connection, TLS and headers. `-o /dev/null` = throw the body away. `-s` = no progress bar.
 - `-v` lines: `Connected to google.com (<ip>) port 443` (TCP), `SSL connection using TLSv1.3` (encryption agreed), `subject:` / `issuer:` (who the certificate belongs to, and who vouches for it), `< HTTP/2 301` (the answer).
 - `-w` timings, each one cumulative: DNS lookup → TCP connected → TLS done → total. The same phases happen for every request my API will ever serve.
 - Status codes: `2xx` success, `3xx` redirect, `4xx` client error (`404` not found, `401` not logged in), `5xx` server error.
+
+#### My round 1 results (Dec 12)
+
+What Parts 1–3 were for, in one picture (see doubt #23):
+
+```text
+The Dell = a building at 192.168.1.8
+Ports    = numbered doors
+A listening program = someone waiting behind a door
+ss -tulpn = walk the corridor, note every door with someone behind it
+0.0.0.0 / [::]        = the door opens onto the street (the Wi-Fi)
+127.0.0.1 / 127.0.0.53 = an inside door, only reachable from inside the building
+nc -l 5000           = I stood behind door 5000 myself
+nc localhost 5000    = knocking from inside the building
+the Acer test        = knocking from the street
+```
+
+Part 1, the ladder: all four steps worked.
+
+| Step | Result | Notes |
+|---|---|---|
+| `ping 192.168.1.1` | 3/3, 31 / 3 / 6 ms | First reply slower: Wi-Fi waking up from power saving, plus the ARP lookup |
+| `ping 8.8.8.8` | 3/3, 18–72 ms, `ttl=118` | The internet works. `118` = ~10 routers away if Google starts at 128. |
+| `ping google.com` | 3/3 over IPv6 (`2404:6800:...`), `ttl=116` | DNS works. Linux prefers IPv6 when the network has it. The reply name `tzdelb-...1e100.net`: `1e100.net` is Google's server domain, `del` probably Delhi. |
+| `curl -I https://google.com` | `HTTP/2 301`, `location: https://www.google.com/` | A redirect to the `www` name. `alt-svc: h3=":443"` = Google also offers HTTP/3, which runs over UDP. |
+
+Part 2, DNS:
+
+```text
+/etc/resolv.conf     nameserver 127.0.0.53     <- programs ask the local resolver
+resolvectl status    DNS Servers: 192.168.1.1 fe80::...   <- the resolver asks the router (IPv4 and IPv6)
+dig #1  17:51:36   TTL 280   Query time 9 msec   SERVER 127.0.0.53 (UDP)
+dig #2  17:51:44   TTL 271   Query time 0 msec   SERVER 127.0.0.53 (UDP)
+dig #3  17:52:03   TTL 252   Query time 0 msec   SERVER 127.0.0.53 (TCP)
+```
+
+- The TTL fell by exactly the seconds that passed (8 s: 280 → 271, 27 s: 280 → 252). That's a cached answer ageing. When it reaches 0, the resolver asks again.
+- `0 msec` = answered from the Dell's own memory, no network at all. `9 msec` = it went at least as far as the router.
+- Google's TTL is 300. `280` on the first `dig` = something (the earlier `ping`) had already looked it up 20 s before.
+- `+tcp` only changed the hop between `dig` and the local resolver. The answer still came from the cache.
+- `getent hosts google.com` gave 4 IPv6 addresses, different from the one `ping` used: Google hands out many addresses to spread the load.
+- `DNSSEC=no/unsupported`: no cryptographic check of DNS answers on this network. Normal at home.
+
+Part 3, `sudo ss -tulpn`:
+
+| Proto | Local address:port | Program | Reachable from |
+|---|---|---|---|
+| tcp + udp | `127.0.0.53%lo:53`, `127.0.0.54:53` | `systemd-resolve` (the DNS resolver) | The Dell only |
+| udp | `127.0.0.1:323`, `[::1]:323` | `chronyd` (clock sync's control port) | The Dell only |
+| udp | `192.168.1.8%wlp3s0:68` | `systemd-network` (DHCP client, IPv4) | Only the router's DHCP replies (server port 67) |
+| udp | `[fe80::...]%wlp3s0:546` | `systemd-network` (DHCPv6 client) | Only the router's DHCPv6 replies (server port 547) |
+| tcp | `0.0.0.0:22`, `[::]:22` | `sshd` + `systemd` | The whole network |
+
+- Only port 22 faces the network. That's the Dell's whole attack surface.
+- `sshd` and `systemd` both on port 22: systemd opened the socket at boot (socket activation). When the first connection came in, it started `ssh.service` and handed sshd a copy of the open socket, so now both hold it.
+- `%lo`, `%wlp3s0` = bound to that one interface only.
+- `Send-Q` on a `LISTEN` line = the backlog: how many not-yet-accepted connections may queue. `4096` for sshd, `1` for `nc`.
+
+The `nc` experiment:
+
+```text
+window 1:  nc -l 5000                        <- waiting behind door 5000
+window 2:  sudo ss -tlnp | grep 5000         LISTEN 0.0.0.0:5000 ... ("nc",pid=2335)
+window 2:  nc localhost 5000  -> typed "hello world", "machine"   -> appeared in window 1
+window 2:  nc localhost 5000  -> returned at once, nothing printed  <- nobody behind the door anymore
+curl -v telnet://192.168.1.8:5000  (on the Dell)  -> Connection refused (no nc running), later Established
+```
+
+- `nc -l` serves one connection, then exits. Restart it before each test.
+- `nc` to a closed port exits silently (exit code 1). `nc -v` or `curl -v telnet://` says it out loud: `Connection refused` = the machine answered, but nobody listens on that port. Compare `Connection timed out` = no answer at all (machine off, or a firewall silently dropping).
+- Connecting to `192.168.1.8` from the Dell itself never leaves the Dell (the kernel delivers it internally), so it doesn't prove the network can reach it.
+- Still to do: the knock from the street. Dell: `nc -l 5000`. Acer, Git Bash (its `curl` has `telnet`): `curl -v telnet://192.168.1.8:5000`, type a line, Enter: it appears on the Dell. A tiny two-machine chat. `Ctrl + C` ends it.
+
+Job control (I pressed `Ctrl + Z` on `curl` by accident):
+
+| Key / command | What it does |
+|---|---|
+| `Ctrl + C` | Stop (end) the running program |
+| `Ctrl + Z` | Pause it and get the prompt back: `[1]+ Stopped curl ...`. It still exists, frozen. |
+| `jobs` | List paused and background programs, numbered `[1]`, `[2]`... |
+| `fg` / `fg %1` | Bring it back to the front (then `Ctrl + C` to end it) |
+| `bg %1` | Let it keep running in the background |
+| `kill %1` | End job 1 |
+| `command &` | Start a program in the background directly |
+
+Logging out with paused jobs: bash says `There are stopped jobs.` once. A second `exit` ends them.
+
+- Jobs belong to one shell. A new login (or the terminal restarting: Kiro printed `History restored`) = a new shell, so `jobs` is empty there. The paused `curl` ended with its old SSH session.
+
+Round 1, second try (Dec 12, 18:33):
+
+```text
+Dell:  curl -v telnet://192.168.1.8:5000   -> Connection refused, after 0 ms     (nc not running)
+Dell:  nc -l 5000   -> lines appeared, then Ctrl + C
+       (exit)
+Acer:  curl -v telnet://192.168.1.8:5000
+       * connect to 192.168.1.8 port 5000 from 0.0.0.0 port 51982 failed: Connection refused
+       * Failed to connect to 192.168.1.8:5000 after 2518 ms
+```
+
+- The knock from the street reached the Dell, and the Dell's kernel answered "nobody behind this door" (a TCP reset). That's proof nothing guards the entrance yet: a firewall that drops packets would give `Connection timed out` instead.
+- 2518 ms on the Acer vs 0 ms on the Dell: Windows retries a refused connection a couple of times before reporting it. Linux reports it at once.
+- `from 0.0.0.0 port 51982`: the connection never got far enough to settle on a local address, so curl shows the wildcard.
+- Lines typed in the `nc -l` window always show up there, because the terminal echoes my own keys. They only prove a connection if they were typed on the other end.
+- Still missing: the successful knock. It needs both at once: `nc -l 5000` running in one window (`ssh dell`) while the Acer's `curl` runs in a second Git Bash window. In the first try I closed nc before running curl.
+
+Side note: updates went from 40 to 6 (the login banner on Dec 12, 18:33), and the banner now says `*** System restart required ***`. Usually a new kernel. Which packages: `cat /var/run/reboot-required.pkgs`. The remaining 6: `apt list --upgradable`. They're often "phased" updates, which Ubuntu rolls out to machines gradually on purpose.
 - Why bother, when the old private key is gone? Every line in `authorized_keys` is a way in. A copy of the old key could exist somewhere (a backup, another folder). Keep only keys that are in use.
 
 ### `Saving key "$env:ACER\\.ssh\\id_ed25519_dell" failed: No such file or directory`
@@ -3709,7 +4627,93 @@ curl -s -o /dev/null -w "dns %{time_namelookup}s  connect %{time_connect}s  tls 
 Same mistake in PowerShell: `scp $env:ACER\.ssh\id_ed25519_dell.pub ...` (from `E:\study material\Linux`) gave `scp.exe: stat local "/.ssh/id_ed25519_dell.pub": No such file or directory`.
 - An environment variable that doesn't exist is silently empty. No error. `$env:ACER\.ssh\...` became `\.ssh\...`.
 - A path starting with `\` means "the root of the current drive". I was on `E:`, so scp looked for `E:\.ssh\id_ed25519_dell.pub`.
-- `stat local` = scp couldn't look up the local (Acer-side) file.
+- `stat local` = scp couldn't look up the local (Acer-side) file.which Ubuntu rolls out to machines gradually on purpose.
+
+#### My round 2 results (Dec 12)
+
+Part 4, public vs private (real addresses replaced with placeholders: this repo is public):
+
+| Where | What it showed | Meaning |
+|---|---|---|
+| Router status page, WAN | Encapsulation `PPPoE`, IP `100.6.x.x`, mask `255.255.255.255`, gateway `10.240.x.x`, Airtel DNS servers, own IPv6 | The router's address on the ISP's side |
+| `curl -4 ifconfig.me` | `223.x.x.x` | What the internet sees |
+| `curl -6 ifconfig.me` | The Dell's own `2401:...:66e3` | IPv6: no NAT at all |
+
+- Router WAN ≠ what the internet sees = CGNAT. Airtel puts my router inside its own private network and translates again before the internet. Confirmed by the gateway `10.240.x.x` (a private address) and by `tracepath` hop 2.
+- `100.6.x.x` isn't in the official shared range (`100.64`–`100.127`). ISPs sometimes use other unannounced space internally. The decisive test is the comparison, not the range.
+- Consequences:
+  - Nobody on the internet can open an IPv4 connection to the Dell. Router port forwarding can't change that. Good for safety, a blocker for hosting.
+  - IPv6 is different: the Dell has its own public address. Whether the internet can reach it depends only on the router's IPv6 firewall, which I haven't tested. The Dell's own firewall (Lesson 5) protects it either way.
+  - Remote access from outside (office): Tailscale, which only makes outgoing connections (doubt #17). Public websites later (Phase 5): a tunnel such as Cloudflare Tunnel, IPv6 only, or a paid static IPv4 from Airtel.
+- PPPoE (Point-to-Point Protocol over Ethernet): the router logs in to Airtel with a username and password, like dial-up did. The PPP username is my Airtel account ID: private, never in notes or screenshots.
+- Mask `255.255.255.255` = a point-to-point link: just the router and Airtel's gateway, no neighbours.
+- My IPv6 address ends in `xxxx:xxff:fexx:xxxx` (real value kept out of the repo). The `ff:fe` in the middle gives it away: it's EUI-64, built from the Wi-Fi MAC (the MAC split in half, `ff:fe` inserted, one bit flipped). So every website the Dell talks to over IPv6 can see its MAC. The Acer shows a "Temporary IPv6 Address" because Windows uses privacy extensions: extra random addresses for outgoing traffic. The Linux equivalent in netplan: `ipv6-privacy: true` under the interface. Optional.
+
+Part 5, the path:
+
+```text
+ip route get 8.8.8.8  ->  8.8.8.8 via 192.168.1.1 dev wlp3s0 src 192.168.1.8 uid 1000 cache
+ip neigh
+192.168.1.1                 dev wlp3s0 lladdr <router MAC>  STALE
+192.168.1.12                dev wlp3s0 lladdr <Acer MAC>    REACHABLE
+fe80::<router>              dev wlp3s0 lladdr <router MAC>  router STALE
+tracepath -n 8.8.8.8
+ 1?: [LOCALHOST]                pmtu 1500
+ 1:  192.168.1.1                 6.3 ms
+ 2:  192.168.1.1                 3.1 ms  pmtu 1480
+ 2:  10.240.x.x                 10.1 ms
+ 3:  no reply
+ 4:  125.16.191.65             126.9 ms  asymm 3
+ 5:  116.119.52.34              14.0 ms  asymm 4
+ 6:  72.14.243.0                16.0 ms  asymm 5
+ 7:  send failed
+     Resume: pmtu 1480
+```
+
+| Hop | Who | Notes |
+|---|---|---|
+| 1 | My router | |
+| 2 (twice) | Router again, then Airtel's gateway (`10.240.x.x`, private) | The router's second line = "this packet is too big for the next link". tracepath retried with 1480 bytes. |
+| 3 | No reply | Probably Airtel's CGNAT box. Many routers don't answer these probes. |
+| 4–5 | Airtel's public backbone | `126 ms` at hop 4 but `14 ms` at hop 5: routers treat replying to probes as low priority. A single slow hop doesn't mean slow traffic, only a slow answer. |
+| 6 | `72.14.x.x` = Google's network | Entered Google ~16 ms from home |
+| 7 | `send failed` | The trace stopped before 8.8.8.8 itself. Google's internal routers usually stay silent. The path works: `ping 8.8.8.8` replied in round 1. |
+
+- MTU = the biggest packet a link carries. 1500 on Wi-Fi and Ethernet, 1480 past my router: PPPoE and Airtel's setup add their own header to each packet, leaving less room. Linux found that out by itself (path MTU discovery) and remembers it per destination.
+- `asymm 3`: the reply came back over a different number of hops than the probe went out. Internet paths often differ in each direction.
+- `ip route get ... uid 1000 cache`: routes can depend on the user, and `cache` = the answer is also stored in the kernel's route cache.
+- `ip neigh`: the router's IPv4 and IPv6 entries share one MAC (same box). The Acer is `REACHABLE` because we talked moments ago, the router `STALE` (known, not re-checked lately).
+
+Part 6, HTTPS:
+
+```text
+* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey
+*   subject: CN=*.google.com
+*   issuer: C=US; O=Google Trust Services; CN=WE2
+< HTTP/2 301
+dns 0.000967s  connect 0.013610s  tls 0.032456s  total 0.115209s
+```
+
+| Part | Meaning |
+|---|---|
+| `TLSv1.3` | The newest version of TLS, the encryption under HTTPS |
+| `TLS_AES_256_GCM_SHA384` | The cipher suite: AES-256 in GCM mode encrypts the data, SHA-384 helps derive the keys |
+| `X25519MLKEM768` | Key exchange: classic X25519 combined with ML-KEM-768, a post-quantum algorithm (NIST standard FIPS 203). Protects today's traffic against someone recording it now and decrypting it with a quantum computer later. |
+| `id-ecPublicKey` | The certificate's key is an elliptic-curve key |
+| `subject: CN=*.google.com` | Who the certificate belongs to. `*` = a wildcard: any name one level under google.com. |
+| `issuer: ... Google Trust Services; CN=WE2` | Who vouches for it: Google's own certificate authority (CA), intermediate "WE2". The Dell trusts it because the chain ends at a root CA in `/etc/ssl/certs` (package `ca-certificates`). In Phase 5 my own sites get certificates from Let's Encrypt the same way. |
+
+Timings (cumulative, each counted from the start):
+
+| Stage | Done at | Took |
+|---|---|---|
+| DNS | 1 ms | 1 ms: cached |
+| TCP connected | 13.6 ms | ~12.6 ms: one round trip (SYN, SYN-ACK) |
+| TLS done | 32.5 ms | ~19 ms: TLS 1.3 needs one round trip plus the crypto |
+| Total | 115 ms | ~83 ms more: Google preparing and sending the answer |
+
+- Add `%{time_starttransfer}` to see when the first byte of the answer arrived (TTFB, time to first byte). For my own API later, a big gap between TLS and first byte = my code is slow, not the network.
+- No `Connected to` line: newer curl prints `Established connection to ...` instead (same as in the `nc` test). Grep for both.
 - Check a variable before using it: `echo $env:ACER` prints nothing, `echo $env:USERPROFILE` prints `C:\Users\ACER`. Linux is the same: `echo $NOPE` prints an empty line.
 - Fix: the full path, `scp C:\Users\ACER\.ssh\id_ed25519_dell.pub atrocity@192.168.1.11:acer-to-dell.pub`.
 - `>>` on the next line = PowerShell thought the command wasn't finished (often an invisible extra character from copy-paste). `Enter` runs it, `Ctrl + C` cancels it.

@@ -28,6 +28,12 @@ Questions I ask while learning, with the answers. Any new command from here also
 | 20 | 2026-12-08 | `ssh atrocity@192.168.1.11` times out. How do I find the Dell's IP? | Phase 2 (networking, SSH) |
 | 21 | 2026-12-08 | Is `192.168.1.8` the router's IP or my Wi-Fi IP? | Phase 2 (networking) |
 | 22 | 2026-12-10 | What is `dig`? | Phase 2 (networking, DNS) |
+| 23 | 2026-12-12 | I ran the `ss` and `nc` commands but didn't understand what we did | Phase 2 (networking, ports) |
+| 24 | 2026-12-12 | So SSH from outside home is only possible through a VPN? | Phase 2 (networking, CGNAT) |
+| 25 | 2026-12-19 | Is it safe to share my Tailscale details (IPs, e-mail) with Kiro? | Phase 2 (Tailscale, privacy) |
+| 26 | 2026-12-19 | I log in to the company server with `ssh user@ip` and no config. Is a config like `Host dell-ts` behind that? | Phase 2 (SSH config) |
+| 27 | 2026-12-23 | Anyone using my laptop can `ssh dell-ts` into the Dell. How do I protect that? | Phase 2 (SSH keys, security) |
+| 25 | 2026-12-18 | So a firewall is basically a bunch of rules that need to be set? | Phase 2 (firewall) |
 
 ---
 
@@ -790,6 +796,8 @@ Before it can work at all:
 
 A fixed LAN IP doesn't matter for Tailscale: it gives each device its own stable address (`100.x.y.z`) and a name.
 
+Update (Dec 12, Lesson 4): CGNAT confirmed. The router's WAN IPv4 differs from what `curl -4 ifconfig.me` shows, and Airtel's gateway is a private `10.x` address. So port forwarding is ruled out for IPv4, and Tailscale is the way in from the office.
+
 Check for CGNAT (Dell, at home):
 
 ```bash
@@ -985,3 +993,188 @@ dig @1.1.1.1 google.com        # skip my resolver and router, ask Cloudflare dir
 `dig @1.1.1.1` answers "is my DNS broken, or the domain?". If the normal `dig` fails but `@1.1.1.1` works, the problem is my resolver or router.
 
 Missing? `sudo apt install bind9-dnsutils`. On Windows, the closest built-in tool is `nslookup google.com`.
+
+---
+
+## 23. I ran the `ss` and `nc` commands but didn't understand what we did
+
+Question: Lesson 4, Part 3. I ran `ss -tulpn`, `nc -l 5000` and `nc localhost 5000`. What was the point?
+
+Answer: the question behind Part 3 is "which doors are open on the Dell, and who can knock on them?"
+
+Think of the Dell as a building:
+
+| Network idea | Building |
+|---|---|
+| IP address `192.168.1.8` | The street address |
+| Port (22, 53, 5000) | A numbered door |
+| A program listening on a port | Someone standing behind that door, waiting for visitors |
+| `0.0.0.0` / `[::]` in `ss` | The door opens onto the street: anyone on the Wi-Fi can knock |
+| `127.0.0.1` / `127.0.0.53` / `[::1]` | An inside door: only reachable from inside the building |
+| A firewall (Lesson 5) | A guard at the entrance who decides which street doors visitors may use |
+
+What each step did:
+
+1. `sudo ss -tulpn` walked the corridor and listed every door with someone behind it. Result: only door 22 (SSH) opens onto the street. The DNS resolver (53) and the clock service (323) are inside doors. The two DHCP doors (68, 546) only accept the router's replies.
+2. `nc -l 5000` put me behind a new door, 5000. `nc` (netcat) is the simplest possible network program: whatever arrives is printed, whatever I type is sent.
+3. `nc localhost 5000` knocked from inside the building, and "hello world" came through. That proves door 5000 was open.
+4. The missing step is knocking from the street, from the Acer. If that works too, it proves the key lesson: any program that listens on `0.0.0.0` is instantly reachable by every device on the Wi-Fi, because nothing guards the entrance yet.
+
+Why it matters for the roadmap:
+- Phase 3: Node.js on port 3000, PostgreSQL on 5432, MongoDB on 27017, Redis on 6379. Each is a new door. Databases should only ever be inside doors (`127.0.0.1`), or at least behind the firewall.
+- Phase 5: Nginx on 80/443 becomes the one public door, passing visitors on to the app behind it.
+- `ss -tulpn` is the command to run after installing anything that listens: "which doors did that just open?"
+
+Messages to recognise:
+
+| Message | Means |
+|---|---|
+| Connection succeeds | Someone is behind the door |
+| `Connection refused` | The building answered: nobody behind that door |
+| `Connection timed out` | No answer at all: building off, wrong address, or a guard silently ignoring me |
+
+---
+
+## 24. So SSH from outside home is only possible through a VPN?
+
+Question: Lesson 4 showed Airtel's CGNAT. Does that mean SSH from outside home only works through a VPN?
+
+Answer: for IPv4, almost. Under CGNAT nothing on the internet can start a connection to my home. So the Dell has to connect outward first, to something I can reach from anywhere, and my SSH rides through that connection. A VPN like Tailscale is the easiest way to do that, but not the only one.
+
+| Option | How it works | Verdict |
+|---|---|---|
+| Mesh VPN (Tailscale, ZeroTier) | Dell and Acer both connect outward to the service. It links them directly (punching through NAT), or through its relays when it can't. Then `ssh dell` works from anywhere. | Best: free, no open ports, nothing exposed to the internet. Lesson 7. |
+| IPv6 directly | The Dell has its own public IPv6 address, no CGNAT on IPv6. | Possible only if the router's IPv6 firewall lets inbound SSH through and the network I'm on has IPv6 (mobile data often does, offices often don't). It also exposes port 22 to the internet. Not the plan. |
+| Reverse SSH tunnel via a cloud server | The Dell keeps `ssh -R` open to a rented server with a public IP. I SSH to that server, then through to the Dell. | Works, but needs a paid server and more upkeep. |
+| Cloudflare Tunnel | `cloudflared` on the Dell connects out to Cloudflare. SSH goes through Cloudflare with its login in front. | Mostly for websites (Phase 5). SSH works but needs `cloudflared` on the Acer too. |
+| Static public IPv4 from Airtel | Pay for a real public address, then forward a port on the router. | Removes CGNAT, but puts SSH in front of every bot on the internet. Not worth it for this. |
+
+All of them depend on what's already done: keys-only SSH, no passwords, no root login (Lesson 2). Whatever path a connection takes, the Dell still asks for the key.
+
+Inside home nothing changes: `ssh dell` goes straight over the Wi-Fi.
+
+---
+
+## 25. So a firewall is basically a bunch of rules that need to be set?
+
+Question: Is a firewall just a list of rules I have to set up?
+
+Answer: Yes. A firewall is a list of rules, plus a few things that decide how the rules are used:
+
+| Piece | What it does | On my Dell |
+|---|---|---|
+| Rules | "Packets matching X: allow / deny / reject / limit" | Allow TCP 22 from `192.168.1.0/24` |
+| Default policy | What happens to a packet no rule matches | Incoming: deny. Outgoing: allow. |
+| Order | Checked top to bottom, the first match decides | `ufw status numbered` shows the order. `ufw insert 1` puts a rule at the top. |
+| State (conntrack) | Remembers connections the Dell started, and lets their replies back in | Why `apt update` and DNS still work under "deny incoming" |
+| The enforcer | netfilter, inside the Linux kernel, checks every packet | UFW only writes the rules. The kernel does the blocking. |
+
+The default policy matters most. With "deny incoming", I don't list everything to block. I list only the few things to allow, and everything else is blocked automatically. That's an allowlist. A blocklist ("allow everything except...") would need a rule for every bad thing, and I'd always miss one.
+
+UFW makes this look like two rules, but it actually writes a long list for the kernel: the built-ins (loopback, DHCP, ping, ICMPv6), logging, and every rule twice, for IPv4 and IPv6.
+
+What a firewall can't do:
+
+- It decides who can reach a port, not what happens after that. If SSH is allowed and the password is weak, the firewall doesn't help. That's why keys and no-password logins came first (Lesson 2).
+- It doesn't stop a program from listening. `ss -tulpn` still shows everything. The firewall just keeps the network from reaching it.
+- It only protects the Dell. The Acer has its own (Windows Defender Firewall), and the router does NAT for the whole home.
+- Heads-up for Phase 4: Docker writes its own netfilter rules for published ports, and those can bypass UFW. We'll handle it then.
+
+See the real rules UFW wrote:
+
+```bash
+sudo ufw status verbose         # the short version: what I asked for
+sudo iptables -S | wc -l        # how many IPv4 rules UFW actually wrote
+sudo iptables -S | grep -- '--dport 22'   # my SSH rule, in the kernel's own format
+```
+
+`iptables -S` prints every rule as the command that would create it. `--` tells `grep` that `--dport 22` is the search text, not one of grep's own options.
+
+---
+
+## 25. Is it safe to share my Tailscale details (IPs, e-mail) with Kiro?
+
+Question: The Tailscale admin page shows my machines, their `100.x` addresses and my account e-mail. Is it safe to share that?
+
+Answer: mostly yes in the chat, but not everything belongs in the public repo.
+
+| Detail | In the chat | In the public repo | Why |
+|---|---|---|---|
+| Tailscale IPs (`100.x.y.z`) | Fine | Placeholder | Only devices in my tailnet can reach them. To anyone else they mean nothing, and many tailnets use the same numbers. |
+| Machine names, OS, Tailscale version | Fine | Fine | Nothing to exploit |
+| Account e-mail | Low risk | Never | It's the login of the account that controls the tailnet, and a public address attracts spam and phishing |
+| Tailnet name (`<name>.ts.net`) | Low risk | Never | Identifies my network |
+| Login links (`login.tailscale.com/a/...`) | Never | Never | Whoever completes the link decides which tailnet the device joins. Valid until used. |
+| Auth keys (`tskey-...`) | Never | Never | Anyone holding one can add their own devices to my tailnet |
+| Passwords, private keys, the Wi-Fi password | Never | Never | |
+
+Rule of thumb: an address or name is a label. A link, key or password is a way in. Share labels when they help with a question, never ways in.
+
+What Kiro does with it: uses it to answer the question at hand, and keeps it out of the notes (placeholders like `<dell-tailscale-ip>` and `<account>`).
+
+---
+
+## 26. I log in to the company server with `ssh user@ip` and no config. Is a config like `Host dell-ts` behind that?
+
+Question: For work I type `ssh <work-user>@<work-server-ip>` and it just works. Is there a config block like `Host dell-ts` behind that?
+
+Answer: no. `~/.ssh/config` is optional: it only stores shortcuts. Without a matching block, ssh fills in everything from what I type plus its defaults.
+
+| Setting | `ssh <work-user>@<work-server-ip>` | `ssh dell-ts` |
+|---|---|---|
+| Address | Typed (`<work-server-ip>`) | `HostName` from the block |
+| User | Typed (`<work-user>`) | `User` from the block |
+| Key | Default names: `id_rsa`, `id_ecdsa`, `id_ed25519`... | `IdentityFile ~/.ssh/id_ed25519_dell` |
+
+Why the work login needs no config: my Jan 5 key is called `id_ed25519`, one of the default names, so ssh offers it by itself. That's very likely the key the company server knows. (If the server uses a password instead, it simply asks.)
+
+Why the Dell needed `-i` or a config block: its key is `id_ed25519_dell`, not a default name, so ssh never offers it unless told to. That's what caused `Permission denied (publickey)` on the first Tailscale login.
+
+Check which key a login uses: `ssh -v <user>@<host>` and look for `Offering public key: ...` and `Server accepts key: ...`. Show the settings for any host without connecting: `ssh -G <user>@<host>`.
+
+Does `Host dell-ts` change the work login? No. A block only applies when the name I type matches its `Host` line. Typing the work IP doesn't match `dell` or `dell-ts`, so nothing changes there.
+
+Two cautions:
+- Never overwrite or delete `~/.ssh/id_ed25519`: work access probably depends on it.
+- A work shortcut is possible too (`Host work`, `HostName`, `User`), but work server names, IPs and usernames stay out of this public repo.
+
+---
+
+## 27. Anyone using my laptop can `ssh dell-ts` into the Dell. How do I protect that?
+
+Full step-by-step guide: [acer-security.md](acer-security.md).
+
+Question: The key has no passphrase and the config does everything. So anyone using my laptop gets into the Dell, from anywhere, through Tailscale?
+
+Answer: yes, anyone using my unlocked Windows session. Not other Windows accounts.
+
+Who can read the key (`icacls C:\Users\ACER\.ssh\id_ed25519_dell`, Dec 23):
+
+```text
+BUILTIN\Administrators:(F)
+NT AUTHORITY\SYSTEM:(F)
+ACER-ALG\ACER:(M)
+```
+
+- Only my account, administrators and Windows itself. A second non-admin Windows account can't read it. Git Bash's `ls -l` shows `-rw-r--r--`, but that's an emulation: the real permissions are Windows ACLs (`F` = full control, `M` = modify, which includes read).
+- The `config` file is less important: it's only shortcuts. The private key is the way in.
+
+Who can use the Dell key today:
+
+| Who | Can? | Stopped by |
+|---|---|---|
+| Someone at my unlocked laptop | Yes | Screen lock + a passphrase on the key |
+| Any program running as me (malware, Kiro) | Yes | A passphrase, plus the agent only holding the key while I work |
+| An admin account on the Acer | Yes | Not having other admins |
+| Someone who steals the laptop, powered off | Yes, if the disk isn't encrypted (pull the disk, read the file) | BitLocker / Device encryption |
+| Another non-admin Windows account | No | Windows ACLs |
+
+The fixes, best value first:
+1. Lock when away: `Win + L`. Settings → Accounts → Sign-in options → set "If you've been away" to lock, plus a short screen timeout.
+2. A passphrase on the Dell key: `ssh-keygen -p -f ~/.ssh/id_ed25519_dell` (Git Bash). It only changes how the file is stored on the Acer. The public key on the Dell stays the same, so nothing changes there.
+3. Disk encryption: Settings → Privacy & security → Device encryption (or BitLocker on Pro). Check from an admin PowerShell: `manage-bde -status C:`. Without it, a stolen laptop's files can be read from another computer.
+4. If the laptop is ever lost: from the Dell (console, or any other trusted device), delete the `acer-to-dell` line from `~/.ssh/authorized_keys`, and remove `acer-alg` in the Tailscale admin console. That cuts both layers.
+
+With a passphrase, an agent saves typing it every time. Git Bash agent: the `~/.bashrc` block from Lesson 2 ("Step 4, an agent in Git Bash") plus `AddKeysToAgent yes` in the `Host dell` and `Host dell-ts` blocks. Then it's asked once per Git Bash window.
+
+Same question for the old `~/.ssh/id_ed25519` (probably work access): check if it has a passphrase with `ssh-keygen -y -P "" -f ~/.ssh/id_ed25519 > /dev/null && echo "no passphrase" || echo "passphrase set"`. Company policy may require one.
