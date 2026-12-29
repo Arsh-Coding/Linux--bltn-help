@@ -3,6 +3,8 @@
 My personal reference while turning an old Dell into a self-hosted development and deployment server.
 Every command I learn goes here with what it does and why I'd use it.
 Questions and answers from my doubt sessions live in [linux-doubts.md](linux-doubts.md).
+Phase guides (definitions, concepts, worked examples): [Phase 1: Linux administration](phase-1-linux-administration.md).
+Protecting the laptop that holds the Dell key: [acer-security.md](acer-security.md).
 
 ## My setup
 
@@ -16,7 +18,10 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
 | Dell username | atrocity |
 | Dell hostname | atrocity-old-dell |
 | Dell prompt | `atrocity@atrocity-old-dell:~$` |
-| Dell LAN IP | `192.168.1.8` (Wi-Fi, DHCP, so it can change until reserved in the router) |
+| Dell LAN IP | `192.168.1.8`, reserved in the router since Dec 8 (Static DHCP, by Wi-Fi MAC). History: `.8` → `.11` on Nov 30 → back to `.8`. Lost it? See "Finding the Dell's IP" in Phase 2. |
+| Acer LAN IP | `192.168.1.12` since ~Dec 10 (was `.4`). DHCP, no reservation needed: it's the client, nobody connects to it. |
+| Internet | Airtel broadband, PPPoE, behind CGNAT (Dec 12): no inbound IPv4 from the internet. Each device has its own public IPv6. Path MTU 1480. |
+| Log in from the Acer | `ssh dell` (`HostName` in `~/.ssh/config` must match the current IP), or `ssh atrocity@192.168.1.8` |
 
 ## Roadmap progress
 
@@ -49,15 +54,692 @@ Questions and answers from my doubt sessions live in [linux-doubts.md](linux-dou
     - [x] `remove` → `rc` state → `autoremove` → `purge`
     - [x] apt history, cache, snaps, getting lost output back from the logs
     - [x] Real cleanup: `modemmanager` purged with 7 dependencies, 18.9 MB freed
-- [ ] Phase 2: Networking and SSH
-- [ ] Phase 3: Backend infrastructure (Git, Node.js, Nginx, PostgreSQL, MongoDB, Redis, PM2)
+- [x] Phase 2: Networking and SSH (done Dec 23)
+  - [x] Lesson 1: networking basics, install SSH, first login from the Acer (Nov 30). Left: confirm the fingerprint, install updates.
+  - [x] Lesson 2: SSH keys, `~/.ssh/config`, turn off password login (Dec 7)
+    - [x] Key made and installed, the Dell accepts it (`SHA256:cFDp...0Luk`, no passphrase)
+    - [x] Log in with the key (Dec 7, 20:14: `Accepted publickey ... SHA256:cFDp...0Luk`)
+    - [x] Old key's line (`I9zc...`) removed: `authorized_keys` holds only `cFDp...`
+    - [x] `~/.ssh/config` on the Acer: `ssh dell` works
+    - [x] Password logins off: `Permission denied (publickey).`, server offers only `publickey`
+  - [x] Lesson 3: headless: fixed IP (DHCP reservation), lid close, no monitor (Dec 10)
+    - [x] Part 1: MAC and lease (read-only): permanent MAC (`0`), 24 h lease from the router. `power_save` still to check.
+    - [x] Part 2: reserve `192.168.1.8` in the router (Static DHCP entry #1, no name field). Confirmed by the Part 4 reboot.
+    - [x] Part 3: lid close = ignore (`logind.conf.d` drop-in)
+    - [x] Part 4: reboot with the lid closed, `ssh dell` still works (Dec 10: up 5 min, `.8`, `Lid closed.` and no suspend)
+  - [x] Lesson 4: networking tools: routes, DNS, ports, TCP vs UDP, public vs private IP (Dec 12)
+    - [x] Part 1: troubleshooting ladder (`ping`, `curl -I`): all 4 steps OK (Dec 12)
+    - [x] Part 2: DNS (`resolvectl`, `getent hosts`, `dig`): TTL countdown seen in the cache
+    - [x] Part 3: ports (`ss -tulpn`, `nc`): only port 22 faces the network. From the Acer: `Connection refused` with nothing listening, `Established connection` with `nc -l 5000` running. No firewall yet.
+    - [x] Part 4: public vs private IP: CGNAT confirmed (router WAN ≠ public IPv4). IPv6 public per device, no NAT.
+    - [x] Part 5: the path: 6 hops to Google's network, path MTU 1480 (PPPoE)
+    - [x] Part 6: HTTPS: TLS 1.3 with post-quantum key exchange, ~115 ms total
+  - [x] Lesson 5: firewall (UFW) (Dec 18)
+    - [x] Part 1: look first (`ufw status`, app profiles)
+    - [x] Part 2: deny incoming, allow SSH from `192.168.1.0/24`, enable
+    - [x] Part 3: test: port 5000 times out from the Acer, SSH answers, `UFW BLOCK` in the log (router IGMP noise)
+    - [x] Part 4: open and close a port. Deleted the SSH rule by mistake, restored it with `ufw insert 1` from an open session, then deleted the 5000 rule
+  - [x] Lesson 6: port forwarding and reverse proxies (Dec 19)
+    - [x] Part 1: router port forwarding: why CGNAT rules it out. No UPnP setting on the router's pages (Dec 19).
+    - [x] Part 2: SSH tunnel: direct = timed out (UFW), through `ssh -L` = `HTTP/1.0 200 OK`, the Dell's page
+    - [x] Part 3: reverse proxies: `Server: github.com`, `Server: cloudflare` + `CF-RAY ...-DEL`
+  - [x] Lesson 7: reach the Dell from outside home (Tailscale), Dec 23. See doubt #17.
+    - [x] Part 1: account + Tailscale on the Acer (Dec 19)
+    - [x] Part 2: Tailscale on the Dell, `tailscale up`: both machines `Connected`
+    - [x] Part 3: UFW rule for `tailscale0`, ping direct via the LAN, `ssh dell-ts` logs in (Dec 23)
+    - [x] Part 4: the real test: Acer on phone hotspot, `ssh dell-ts` works, direct over IPv6 (no relay)
+    - [x] Part 5: key expiry disabled (both machines), reboot test
+- [ ] Phase 3: Backend infrastructure (Git, Node.js, Nginx, PostgreSQL, MongoDB, Redis, PM2). Started Dec 29.
+  - [x] Lesson 1: Git on the server (deploy with `git pull`, roll back with tags, keep secrets out of Git)
+    - [x] Part 0: Dell updates before Phase 3 (39 updates applied, rebooted Dec 29)
+    - [x] Part 1: look first: `git --version` (2.53.0), the three config levels, set `user.name` and `user.email`
+    - [x] Part 2: practice setup: `origin.git` (bare repo, plays GitHub), `acer-copy` (Acer dev copy), `server-copy` (Dell deployment copy)
+    - [x] Part 3: deploy workflow: push from `acer-copy`, `git pull --ff-only` on `server-copy` (safe pull)
+    - [x] Part 4: roll back to a tag with `git checkout v1.0`
+    - [x] Part 5: lesson learned—server should not have its own commits (use deploy keys to enforce read-only pull)
+    - [ ] Part 6: GitHub deploy key (when the real API repo exists, Lesson 2)
+  - [ ] Lesson 2: Node.js (a small Express API on `127.0.0.1:3000`)
+  - [ ] Lesson 3: Nginx (reverse proxy on port 80)
+  - [ ] Lesson 4: PostgreSQL (a database with a user for the API)
+  - [ ] Lesson 5: MongoDB (installed with RAM capped, loopback only)
+  - [ ] Lesson 6: Redis (cache / session store with password, loopback only)
+  - [ ] Lesson 7: PM2 (process manager, compared with systemd units from Phase 1)
 - [ ] Phase 4: Docker and Docker Compose
 - [ ] Phase 5: Production deployment (Nginx, HTTPS, UFW, backups)
 - [ ] Phase 6: DevOps and automation (GitHub Actions, cron, monitoring)
 
 ---
 
-## Terminal survival kit
+## Phase 2 Lesson 4: Networking tools (deep dive)
+
+### DNS and name resolution
+
+| Command | What it does |
+|---|---|
+| `cat /etc/resolv.conf` | The resolver config: `nameserver 127.0.0.53` = ask the local resolver |
+| `resolvectl status <interface>` | Which DNS servers are configured for that interface (from DHCP) |
+| `resolvectl query <name>` | Look up a name through the resolver |
+| `getent hosts <name>` | The lookup every program uses: checks `/etc/hosts` first, then DNS |
+| `dig <name>` | Direct DNS query, skipping `/etc/hosts` and the local cache |
+| `dig <name> +short` | Just the answer, no extra info |
+| `dig @<server> <name>` | Ask a specific DNS server directly |
+| `dig <name> <type>` | Specific record type: `A` (IPv4), `AAAA` (IPv6), `MX` (mail), `NS` (authoritative), `CNAME` (alias), `TXT` (text) |
+| `dig +tcp <name>` | Use TCP instead of UDP for the query |
+| `dig +trace <name>` | Follow the full lookup path: root → TLD → authoritative server |
+
+DNS record types in one table:
+
+| Type | Holds | Example |
+|---|---|---|
+| `A` | IPv4 address | `google.com` → `142.250.x.x` |
+| `AAAA` | IPv6 address | `google.com` → `2404:6800:...` |
+| `CNAME` | Alias to another name | `www.google.com` → `www-dl.google.com` |
+| `MX` | Mail servers for the domain | `gmail.com` → `10 aspmx.l.google.com` |
+| `NS` | Authoritative nameservers | `google.com` → `ns1.google.com`, `ns2.google.com`... |
+| `TXT` | Free text (domain verification, SPF, DKIM) | `_acme-challenge.example.com` → validation token |
+| `SOA` | Start of Authority: who manages the domain | The primary nameserver, serial, refresh rate |
+
+### Ports and listening programs
+
+| Command | What it does |
+|---|---|
+| `sudo ss -tulpn` | Every listening port: `-t` TCP, `-u` UDP, `-l` listening, `-p` process, `-n` numbers |
+| `sudo ss -tnp` | All TCP connections, not just listening |
+| `nc -l <port>` | Listen on a port (test/debug tool) |
+| `nc <host> <port>` | Connect to a port |
+| `curl telnet://<host>:<port>` | Same as above from Windows (Acer) |
+| `sudo /usr/lib/systemd/systemd-networkd-wait-online --timeout=15` | Test if the system thinks the network is "online" |
+| `grep -wE "22/tcp\|53/udp" /etc/services` | Look up standard port numbers |
+| `cat /proc/sys/net/ipv4/ip_local_port_range` | The ephemeral port range: random ports clients pick |
+
+Reading `ss -tulpn` columns:
+
+| Column | Meaning |
+|---|---|
+| `Netid` | `tcp` or `udp` |
+| `State` | `LISTEN` (TCP, waiting), `UNCONN` (UDP, open), `ESTAB` (active connection) |
+| `Local Address:Port` | Where it listens. `0.0.0.0` / `[::]` = every address (network-facing). `127.0.0.1` = only this machine (inside door) |
+| `Peer Address:Port` | The other end. `*` for listeners |
+| `Process` | Program name and PID |
+
+Well-known ports (0–1023): only root can open them.
+- Port 22 = SSH
+- Port 53 = DNS
+- Port 80 / 443 = HTTP / HTTPS
+- Port 3000 = Node.js dev convention
+- Port 5432 = PostgreSQL
+- Port 27017 = MongoDB
+- Port 6379 = Redis
+
+### Routing and traceroute
+
+| Command | What it does |
+|---|---|
+| `ip route` | The kernel's routing table: where each packet goes |
+| `ip route get <addr>` | Which route and source address for one destination |
+| `ip neigh` | ARP table: LAN neighbors, their MACs, state (`REACHABLE`, `STALE`, `FAILED`) |
+| `tracepath -n <addr>` | Every hop to a destination. `-n` = no name lookups |
+| `traceroute -d <addr>` | Same (older tool, needs `sudo apt install traceroute`). `-d` = resolve names |
+
+### Web requests from the terminal
+
+| Command | What it does |
+|---|---|
+| `curl -I <url>` | HEAD request: headers only, no body |
+| `curl -IL <url>` | `-L` = follow redirects |
+| `curl -sv -o /dev/null <url> 2>&1` | Verbose: connection, TLS, headers. `-o /dev/null` = throw the body away. `2>&1` = mix stderr into output |
+| `curl -s -o /dev/null -w "timings" <url>` | Custom timing format with `-w`. See curl man page for fields. |
+| `curl -s -o /dev/null -w "dns %{time_namelookup}s connect %{time_connect}s tls %{time_appconnect}s total %{time_total}s\n" <url>` | Cumulative timings: each one starts from the beginning |
+
+Curl HTTP status codes:
+
+| Code | Meaning |
+|---|---|
+| `2xx` | Success (`200` OK, `201` Created, `204` No Content) |
+| `3xx` | Redirect (`301` Moved Permanently, `304` Not Modified) |
+| `4xx` | Client error (`400` Bad Request, `401` Not logged in, `403` Forbidden, `404` Not found) |
+| `5xx` | Server error (`500` Internal Error, `503` Service Unavailable) |
+
+### HTTPS and TLS
+
+What `curl -sv` shows about TLS:
+
+| Line | Means |
+|---|---|
+| `Connected to <name> (<ip>) port 443` | TCP handshake done |
+| `SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384` | TLS version and cipher suite |
+| `X25519MLKEM768` | Key exchange: post-quantum hybrid (X25519 + ML-KEM-768) |
+| `subject: CN=*.example.com` | The certificate name. `*` = wildcard (matches any subdomain) |
+| `issuer: ... O=Let's Encrypt` | Who vouches for it. Trust chain ends at a root CA in `/etc/ssl/certs` |
+| `< HTTP/2 200` | The response (HTTP version and status) |
+| `alt-svc: h3=":443"` | The server also supports HTTP/3 (QUIC over UDP) |
+
+---
+
+## Phase 2 Lesson 5: Firewall (UFW) reference
+
+### Status and rules
+
+| Command | What it does |
+|---|---|
+| `sudo ufw status` | On/off, default policies |
+| `sudo ufw status verbose` | With logging and every rule |
+| `sudo ufw status numbered` | Rules with numbers, in order checked |
+| `sudo ufw show added` | Rules I've added, as commands (before `enable`) |
+| `sudo ufw show listening` | Every listening port and the rule that allows it |
+
+### Adding rules
+
+| Command | What it does |
+|---|---|
+| `sudo ufw default deny incoming` | Default policy for inbound |
+| `sudo ufw default allow outgoing` | Default policy for outbound |
+| `sudo ufw allow 22/tcp` | Allow port 22, TCP, from anywhere |
+| `sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp` | SSH from the home LAN only |
+| `sudo ufw allow in on tailscale0 to any port 22 proto tcp` | SSH over Tailscale interface only |
+| `sudo ufw limit <rule>` | Rate-limit: drop an IP after 6 connections in 30 seconds |
+| `sudo ufw deny <rule>` | Silently drop (times out) |
+| `sudo ufw reject <rule>` | Send "connection refused" at once |
+| `... comment 'text'` | Add a note visible in `status` |
+
+Modifying rules:
+
+| Command | What it does |
+|---|---|
+| `sudo ufw insert 1 <rule>` | Put a rule at the top (checked first) |
+| `sudo ufw delete <number>` | Delete by its number from `status numbered` |
+| `sudo ufw delete <rule>` | Delete by repeating the rule exactly |
+| `sudo ufw reload` | Re-read rule files (not needed after each `ufw` command) |
+| `sudo ufw reset` | Delete all rules and disable. Keeps a backup. |
+| `sudo ufw enable` / `disable` | Switch on (and at boot) / off |
+
+Logging and debugging:
+
+| Command | What it does |
+|---|---|
+| `sudo ufw logging low` | Log blocked packets (not allowed by any rule) |
+| `journalctl -k --since "1 hour ago" \| grep "UFW BLOCK"` | Blocked packets in the kernel log |
+| `sudo iptables -S` | Every IPv4 rule UFW created (messy). `\| wc -l` to count. |
+| `sudo iptables -L ufw-not-local -v -n` | One chain's rules as a table, with packet counters |
+| `grep -- '--dport 22'` | The `--` stops grep treating `--dport` as an option |
+
+Understanding `UFW BLOCK` lines in the log:
+
+| Field | Example | Meaning |
+|---|---|---|
+| `IN=wlp3s0` | | Arrived on this interface (Wi-Fi) |
+| `SRC=192.168.1.4 DST=192.168.1.8` | | From the Acer to the Dell |
+| `PROTO=TCP SPT=53500 DPT=22` | | TCP, source port (client's random one), destination port 22 |
+| `TTL=128` | | Windows (128). Linux starts at 64, so `64` = likely the original sender. |
+| `SYN` | | First packet of a TCP connection (the handshake) |
+
+---
+
+## Phase 2 Lesson 6: SSH tunnels (reference)
+
+| Command | What it does |
+|---|---|
+| `ssh -N -L 8080:127.0.0.1:8080 dell` | Forward port 8080 on the Acer to the Dell's loopback:8080 (the inside door). `-N` = no shell. |
+| `ssh -N -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 dell` | Multiple tunnels in one SSH session |
+| `ssh -N -R 8080:127.0.0.1:8080 dell` | Reverse: open a port on the Dell that reaches the Acer's loopback:8080 |
+| `ssh -N -D 1080 dell` | SOCKS proxy: programs that use it browse as if they were on the Dell |
+
+Adding to `~/.ssh/config`:
+
+```text
+Host dell-web
+    HostName 192.168.1.8
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    LocalForward 8080 127.0.0.1:8080
+```
+
+Then `ssh -N dell-web` opens the tunnel.
+
+### Reverse proxies (concept)
+
+What a reverse proxy does:
+
+| Job | Benefit |
+|---|---|
+| One public door | Only 80 and 443 open. Apps stay on `127.0.0.1`. |
+| Routing by name or path | Several backends behind one domain / port |
+| TLS termination | Certificates in one place. Apps speak plain HTTP. |
+| Static files | Served directly, faster than the app |
+| Hides the backend | Visitors never see the app's port or framework |
+| Rate limiting and protection | Limits before they reach my code |
+
+---
+
+## Phase 2 Lesson 7: Tailscale reference
+
+### Setup
+
+| Command | What it does |
+|---|---|
+| `tailscale status` | All devices in my tailnet, their Tailscale IPs, state |
+| `tailscale ip -4` | Just my Tailscale IPv4 address |
+| `tailscale ping <device-name>` | Ping another device in the tailnet. Shows direct vs relay. |
+| `tailscale netcheck` | NAT type, IPv4/IPv6 support, nearest DERP relay latency |
+| `sudo tailscale up` | Log this machine into the tailnet |
+| `sudo tailscale down` | Disconnect (device stays in the tailnet) |
+| `sudo tailscale logout` | Leave the tailnet (requires login again) |
+| `sudo tailscale set --operator=<user>` | Set a non-root user to manage Tailscale |
+
+UFW rule for Tailscale:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 22 proto tcp comment 'SSH over Tailscale'
+```
+
+Adding to `~/.ssh/config`:
+
+```text
+Host dell-ts
+    HostName <dell-tailscale-ip>
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+```
+
+Then `ssh dell-ts` works from anywhere, through Tailscale.
+
+---
+
+## Phase 3: Backend infrastructure
+
+### Installation and listening (every lesson)
+
+After installing any service:
+
+```bash
+sudo ss -tulpn | grep <service-port>     # Must show 127.0.0.1:<port>, never 0.0.0.0 or *
+sudo systemctl status <service>          # active (running)
+sudo systemctl is-enabled <service>      # enabled or disabled (auto-start)
+```
+
+### Git reference
+
+| Command | What it does |
+|---|---|
+| `git init` | Turn a folder into a repo (creates `.git`) |
+| `git init --bare` | A bare repo: no working files, only history. Plays GitHub. |
+| `git clone <url> <folder>` | Copy a repo (and its history) from a URL or local path |
+| `git status` | What changed since the last commit |
+| `git add <files>` | Stage files for the next commit |
+| `git commit -m "msg"` | Save a snapshot with a message (local only) |
+| `git push` | Upload commits to the remote (`origin`). `-u origin main` on first push. |
+| `git pull` | Download and merge remote commits |
+| `git pull --ff-only` | Pull, but fail if a merge would be needed (safe on the server) |
+| `git tag v1.0` | Mark the current commit as `v1.0` for rollback |
+| `git checkout v1.0` | Check out that version (detached HEAD) |
+| `git checkout main` | Back to the branch |
+| `git remote -v` | Show all remotes and their URLs |
+| `git branch` | List branches |
+| `git switch main` | Switch to a branch (newer syntax, same as `checkout main` for branches only) |
+| `git switch --detach v1.0` | Detached HEAD: check out a tag or commit |
+| `git diff <file>` | Unsaved changes in that file |
+| `git log --oneline | head -n 10` | Last 10 commits, one line each |
+
+Config:
+
+| Command | What it does |
+|---|---|
+| `git config --global user.name "Name"` | Set my name for all repos |
+| `git config --global user.email "me@example.com"` | Set my email for all repos |
+| `git config --list --show-origin` | Every setting and which file it came from |
+
+Gitignore:
+
+```text
+# .gitignore file: patterns of things Git won't track
+node_modules/
+.env
+*.log
+dist/
+.DS_Store
+```
+
+Deploy workflow (Phase 3 Lesson 1):
+
+```text
+Acer (dev)              GitHub (play)           Dell (run)
+  git push  ──────────>  origin.git  <────────  git pull --ff-only
+                                                    npm install
+                                                    systemctl restart app
+```
+
+### Node.js and npm reference
+
+| Command | What it does |
+|---|---|
+| `node --version` | The installed Node version |
+| `npm --version` | npm version |
+| `npm init -y` | Create `package.json` with defaults |
+| `npm install <package>` | Install a package and add it to `package.json` |
+| `npm install` | Install all packages listed in `package.json` (from `package-lock.json` versions) |
+| `npm list` | Show installed packages and versions |
+| `npm update <package>` | Upgrade to the latest version |
+| `npm uninstall <package>` | Remove a package |
+| `node <file.js>` | Run a JavaScript file |
+| `node -e "console.log(1+1)"` | Run JavaScript from the command line |
+| `npm start` | Run the script called `start` in `package.json` |
+| `npm test` | Run the test script |
+| `npm run <script>` | Run any custom script from `package.json` |
+
+Basic `package.json`:
+
+```json
+{
+  "name": "my-api",
+  "version": "1.0.0",
+  "description": "A simple Node.js API",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "test": "echo 'No tests yet' && exit 0"
+  },
+  "keywords": [],
+  "author": "atrocity",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}
+```
+
+Basic Express app (`app.js`):
+
+```javascript
+const express = require('express');
+const app = express();
+const PORT = 3000;
+
+app.get('/', (req, res) => {
+  res.json({ message: 'Hello from the Dell API' });
+});
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`API running on http://127.0.0.1:${PORT}`);
+});
+```
+
+Stopping a running Node process:
+- `Ctrl + C` in the terminal where it started
+- Or from another terminal: `ps aux | grep node`, then `kill <PID>`
+
+Logging and debugging:
+
+| Command | What it does |
+|---|---|
+| `console.log(var)` | Print to stdout (the terminal) |
+| `console.error(var)` | Print to stderr (usually also the terminal, red in some tools) |
+| `echo $?` (Linux) / `echo $LASTEXITCODE` (PowerShell) | Exit code of the last command (0 = success) |
+
+### Environment variables
+
+| Command | What it does |
+|---|---|
+| `export VAR=value` (Linux) | Set a variable for this shell and its children |
+| `$env:VAR = "value"` (PowerShell) | Same on Windows |
+| `VAR=value node app.js` (Linux) | Run with a variable set for just that command |
+| `echo $VAR` / `echo $env:VAR` | Print a variable's value |
+| `env` / `Get-ChildItem env:` | List all variables |
+
+In Node.js:
+
+```javascript
+const port = process.env.PORT || 3000;
+const dbUrl = process.env.DATABASE_URL;
+```
+
+Storing secrets in a `.env` file (never commit this):
+
+```
+PORT=3000
+DATABASE_URL=postgresql://user:password@localhost:5432/mydb
+SECRET_KEY=abc123
+```
+
+Loading it in Node.js with the `dotenv` package:
+
+```javascript
+require('dotenv').config();  // at the top of app.js
+const port = process.env.PORT;
+```
+
+---
+
+## Phase 3 Lesson 2: Express API setup (walkthrough)
+
+### On the Acer
+
+```bash
+cd ~/lab/acer-copy
+npm init -y
+npm install express
+cat package.json        # confirm express is listed
+```
+
+Create `app.js`:
+
+```javascript
+const express = require('express');
+const app = express();
+const PORT = 3000;
+
+app.get('/', (req, res) => {
+  res.json({ message: 'Hello from the Dell API', timestamp: new Date().toISOString() });
+});
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`API running on http://127.0.0.1:${PORT}`);
+});
+```
+
+Test locally:
+
+```bash
+node app.js
+# In another terminal:
+curl http://127.0.0.1:3000
+curl http://127.0.0.1:3000/health
+```
+
+Then:
+
+```bash
+git add -A
+git commit -m "Add Express API v1"
+git tag v1.0
+git push
+```
+
+### On the Dell
+
+```bash
+cd ~/lab/server-copy
+git pull --ff-only
+npm install
+node app.js
+```
+
+### From the Acer, over SSH tunnel
+
+```bash
+ssh -N -L 3000:127.0.0.1:3000 dell    # one terminal: the tunnel
+curl http://localhost:3000              # another: test it
+curl http://localhost:3000/health
+```
+
+---
+
+## Phase 3 Lesson 3: Nginx reverse proxy (concept and setup)
+
+### Why Nginx
+
+A production API lives behind a reverse proxy:
+
+```text
+                Wi-Fi
+                 |
+           (port 80 open)
+                 |
+         [Nginx on 80]        reverse proxy: TLS, routing, rate limiting
+              |
+       (port 3000 loopback only)
+              |
+         [Node.js API]
+```
+
+### Basic Nginx config
+
+File: `/etc/nginx/sites-available/api`
+
+```nginx
+server {
+    listen 80;
+    server_name _;                           # accept any name on this machine
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;    # forward to the upstream
+        proxy_set_header Host $host;         # pass on the client's Host header
+        proxy_set_header X-Real-IP $remote_addr;  # the real client IP
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;  # the full chain
+        proxy_set_header X-Forwarded-Proto $scheme;  # http or https
+    }
+}
+```
+
+Nginx commands:
+
+| Command | What it does |
+|---|---|
+| `sudo apt install nginx` | Install Nginx |
+| `sudo nano /etc/nginx/sites-available/api` | Create a site config |
+| `sudo ln -s /etc/nginx/sites-available/api /etc/nginx/sites-enabled/api` | Enable it |
+| `sudo nginx -t` | Test the config (no output = OK) |
+| `sudo systemctl restart nginx` | Apply changes |
+| `sudo systemctl status nginx` | Is it running? |
+| `curl http://localhost` | Test from the Dell itself |
+
+### Nginx in production (Phase 5)
+
+When the API is real:
+
+```bash
+sudo ufw allow 80/tcp comment 'HTTP'
+sudo ufw allow 443/tcp comment 'HTTPS'
+# Add HTTPS with Let's Encrypt certificates
+# Set `server_name api.example.com` to match the real domain
+# Move Node.js to a systemd service or PM2
+```
+
+---
+
+## Networking debugging checklists
+
+### Something doesn't respond: the ladder
+
+```bash
+ping -c 1 192.168.1.1              # 1. Local LAN
+ping -c 1 8.8.8.8                  # 2. The internet
+ping -c 1 google.com               # 3. DNS works
+curl -I https://google.com         # 4. The service answers
+```
+
+| First fail | Problem |
+|---|---|
+| Step 1 | Wi-Fi or LAN |
+| Step 2 | Router or ISP |
+| Step 3 | DNS |
+| Step 4 | The service or firewall |
+
+### A port isn't reachable
+
+```bash
+sudo ss -tulpn | grep <port>       # Is anything listening?
+sudo ufw status numbered           # Is there a rule allowing it?
+ping <host>                        # Can I reach the machine at all?
+curl -v telnet://<host>:<port>     # Try to connect (from another machine for real test)
+journalctl -k | grep "UFW BLOCK"   # Firewall drops it?
+```
+
+### Something is slow
+
+```bash
+curl -w "dns %{time_namelookup}s connect %{time_connect}s tls %{time_appconnect}s total %{time_total}s\n" <url>
+tracepath -n <host>                # Every hop and latency
+systemctl status <service>         # Is it even running?
+top                                # CPU and memory pressure
+```
+
+---
+
+## Common Phase 3 pitfalls
+
+### Node.js listens on `0.0.0.0` instead of `127.0.0.1`
+
+| Problem | Symptom | Fix |
+|---|---|---|
+| Accidental exposure | The API is reachable from the whole Wi-Fi without Nginx | `app.listen(3000, '127.0.0.1')` in your code |
+| UFW bypassed | A rule `allow 3000/tcp` opens it, but it shouldn't | Delete the UFW rule, Nginx is the only gate |
+| Development habit | The command `node app.js` without an address defaults to `0.0.0.0` | Always specify the address. Set a default in `.env`. |
+
+### Secrets in Git
+
+| Problem | Why it's bad | Fix |
+|---|---|---|
+| `.env` file committed | Database passwords and API keys in the public repo forever | Add `.env` to `.gitignore` |
+| Config with defaults | Branch passwords hardcoded in `app.js` | Use environment variables: `process.env.DATABASE_URL` |
+| Accidentally pushed | The secret is on GitHub | Rotate the password / API key at once. GitHub detects them and warns. |
+
+### No `.gitignore` = commits everything
+
+```bash
+# After the first mistake:
+git rm --cached .env node_modules    # Remove from Git (keep local)
+git commit -m "Remove secrets"
+echo ".env" >> .gitignore
+echo "node_modules/" >> .gitignore
+git add .gitignore
+git commit -m "Add .gitignore"
+git push
+```
+
+---
+
+## Saved commands for Phase 3
+
+### Copy a file from the Dell to the Acer
+
+```bash
+scp atrocity@192.168.1.8:/path/to/file ~/Downloads/
+```
+
+### Monitor the API in real time
+
+```bash
+ssh dell "node /srv/projects/api/app.js" | tee api.log
+```
+
+### Restart after a push
+
+```bash
+ssh dell 'cd /srv/projects/api && git pull --ff-only && npm install && systemctl restart my-api'
+```
+
+---
+
+
 
 Learn these before anything else.
 
@@ -421,6 +1103,8 @@ Next tool: `htop` is a friendlier `top` with colours, mouse support and per-core
 | RAM total | 7.1 GiB usable (8 GB installed, some reserved for built-in graphics). 6.6 GiB available at idle. 4 GiB swap. |
 | Disk 1: `sdb` | LITEON CV8-8E128, 128 GB SATA **SSD** (`ROTA 0`). Holds Ubuntu. `/` grown to 115G (7.5G used, 102G free). |
 | Disk 2: `sda` | WDC WD10SPZX (WD Blue), 1 TB 2.5" 5400 RPM laptop **HDD** (`ROTA 1`). 3 old Windows NTFS partitions labelled "New Volume", holding ~390 GB of old files. SMART: `PASSED`, 0 bad sectors, 11,263 power-on hours, 28 °C. |
+| Model / BIOS | Dell Inspiron 7572, BIOS 1.11.0. UEFI boot, Secure Boot off, PTT (Intel's built-in TPM) on. `F12` at the Dell logo = one-time boot menu (pick a boot device, or BIOS Setup). |
+| Graphics | Intel UHD Graphics 620 (`00:02.0`, driver `i915`, drives the screen) + NVIDIA GeForce MX150 (`01:00.0`, GP108M, Pascal). The NVIDIA card is unused on a server, and its `nouveau` driver crashes at boot on kernel `7.0.0-56` (troubleshooting log), so it's being blocked with `modprobe.blacklist=nouveau` (Dec 23, to confirm). |
 | Network interface (Ethernet / Wi-Fi) | Wi-Fi `wlp3s0` in use (Qualcomm Atheros card, driver `ath10k_pci`). Ethernet `enp2s0` present, no cable. |
 | LAN IP | `192.168.1.8/24` (DHCP) |
 | Battery health (`capacity`) | 64% of original. Charge limit set to 75–80%. Idle draw ~5 W. |
@@ -2005,6 +2689,7 @@ rc  mc   ...   removed, config files remain
 | `dpkg -l <pkg>` | State of a package (`ii`, `rc`, ...) |
 | `dpkg -L <pkg>` | Every file the package installed |
 | `dpkg -S <path>` | Which package a file belongs to, e.g. `dpkg -S /usr/bin/ls` |
+| `dpkg --audit` | Packages left half-installed or half-configured, e.g. by an update cut off by a power cut. No output = all fine. If it lists some: `sudo dpkg --configure -a` finishes them. |
 | `apt list '~c'` | All packages in `rc` state (removed, config left). `~c` is an apt pattern. |
 | `apt list '~g'` | "Garbage": what `autoremove` would take right now |
 | `sudo apt purge '~c'` | Purge every `rc` leftover at once |
@@ -2361,6 +3046,1420 @@ Not started. Things already found that we'll handle here:
 - [ ] Install the SSH server (`ssh.socket` not found = not installed: `sudo apt install openssh-server`), then log in from the Acer: `ssh atrocity@192.168.1.8`
 - [ ] Give the Dell a fixed IP: reserve `192.168.1.8` for its Wi-Fi MAC address in the router (DHCP reservation)
 - [ ] Stop the laptop sleeping when the lid closes. By default `systemd-logind` suspends on lid close, which takes the server offline. Until then, keep the lid open.
+### Lesson 1: Networking basics and the first SSH login
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Network / LAN | Devices that can talk to each other directly. LAN = Local Area Network: my home Wi-Fi. |
+| Router | The box that joins my LAN to the internet. Also hands out IP addresses (DHCP) and does NAT. |
+| IP address | A device's address on a network. IPv4 looks like `192.168.1.8`. |
+| Subnet, `/24` | Which addresses are "local". `/24` = the first three numbers are the network (`192.168.1.x`), so up to 254 devices. Same as mask `255.255.255.0`. |
+| Gateway | Where a device sends traffic for anything outside the LAN: the router, `192.168.1.1`. |
+| DHCP | The router lends each device an IP for a while (the lease). It can hand out a different one later. |
+| Private IP | Ranges reserved for LANs: `192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`. Not reachable from the internet. |
+| Public IP | The one address the internet sees, given to the router by the ISP. |
+| NAT | Network Address Translation: the router lets all LAN devices share its one public IP. |
+| MAC address / ARP | MAC = the network card's hardware ID. ARP = how a device asks the LAN "who has 192.168.1.8?" and learns the MAC to send to. |
+| Port | A numbered door on a machine. One IP, many services, each listening on its own port (0–65535). |
+| TCP / UDP | TCP = reliable, ordered, connection first (SSH, HTTP). UDP = fire-and-forget, faster, no guarantees (DNS lookups, video calls). |
+| Client / server | Client starts the conversation (the Acer's `ssh`). Server listens and answers (the Dell's `sshd`). |
+| SSH | Secure Shell: an encrypted remote terminal on TCP port 22. Also copies files (`scp`, `sftp`) and runs single commands. |
+
+My home network:
+
+```text
+               Internet
+                   |
+        [Router 192.168.1.1]      gateway, DHCP server, NAT (public IP from the ISP)
+                   |
+        Wi-Fi LAN 192.168.1.0/24
+            |                |
+   Acer 192.168.1.4     Dell 192.168.1.8 (DHCP, moves: .8 → .11 → .8)
+   ssh (client)         sshd (server), TCP port 22
+```
+
+Common ports:
+
+| Port | Protocol | Used by |
+|---|---|---|
+| 22 | TCP | SSH |
+| 53 | UDP (and TCP) | DNS |
+| 80 / 443 | TCP | HTTP / HTTPS |
+| 3000 | TCP | Node.js dev servers (convention) |
+| 5432 | TCP | PostgreSQL |
+| 6379 | TCP | Redis |
+| 27017 | TCP | MongoDB |
+
+#### Step 0: Can the Acer reach the Dell?
+
+Checked from the Acer (Kiro, Nov 29). The Dell didn't answer:
+
+```text
+Acer: IPv4 192.168.1.4, mask 255.255.255.0, gateway 192.168.1.1
+ping 192.168.1.8  ->  Reply from 192.168.1.4: Destination host unreachable.
+arp -a            ->  no entry for 192.168.1.8
+```
+
+- `Reply from 192.168.1.4: Destination host unreachable` = the Acer asked the LAN "who has 192.168.1.8?" (ARP) and nobody answered. It's the Acer reporting, not the Dell.
+- Compare: `Request timed out` = something may exist, but the reply never came back (often a firewall).
+- Likely causes: the Dell is off or asleep (closing the lid suspends it), its DHCP address changed, or the router blocks Wi-Fi devices from talking to each other ("AP/client isolation").
+
+On the Dell:
+
+```bash
+hostname -I                  # current IP. Not 192.168.1.8 anymore? DHCP gave it a new one.
+ip route                     # "default via 192.168.1.1 dev wlp3s0" = the gateway
+ping -c 4 192.168.1.1        # can the Dell reach the router? (-c 4 = 4 pings, then stop)
+ping -c 4 192.168.1.4        # the Acer. May time out: Windows' firewall blocks ping by default.
+```
+
+On the Acer (PowerShell):
+
+```powershell
+ipconfig                     # the Acer's own IP and gateway
+ping 192.168.1.8             # use the Dell's current IP
+arp -a                       # after a successful ping, the Dell's IP is listed
+```
+
+#### Finding the Dell's IP when SSH times out
+
+`ssh: connect to host ... port 22: Connection timed out` = nothing answered at that address. The usual reasons: the Dell got a new IP from DHCP, it's asleep or off, or the Acer isn't on the home Wi-Fi. See doubt #20 in [linux-doubts.md](linux-doubts.md).
+
+Easiest, if I can get to the Dell's screen:
+
+```bash
+hostname -I                  # first address = the current LAN IP
+```
+
+From the Acer, without touching the Dell:
+
+```bash
+ipconfig                     # is the Acer on 192.168.1.x? If not, it's on another network (office, hotspot)
+```
+
+```bash
+# Git Bash: ping every address once, all at the same time, then read the ARP table
+for i in $(seq 1 254); do (ping -n 1 -w 300 192.168.1.$i > /dev/null 2>&1 &); done; sleep 8
+arp -a | grep -i "10-5b-ad"  # the Dell's Wi-Fi MAC starts with 10:5b:ad (Windows writes it with dashes)
+```
+
+```powershell
+ping 192.168.1.8                           # TTL=64 in the reply = Linux. Windows replies with TTL=128.
+Test-NetConnection 192.168.1.8 -Port 22    # TcpTestSucceeded : True = an SSH server is listening there
+```
+
+- The `for` loop: `seq 1 254` = the numbers 1 to 254. Each `ping` runs in the background (`&`), so all 254 finish in about a second instead of minutes. `> /dev/null 2>&1` hides their output. `sleep 8` waits for the stragglers.
+- Why ping first: `arp -a` only lists devices the Acer has talked to recently. The pings make every device on the LAN answer, so they all land in the ARP table.
+- The MAC is the reliable clue. IPs move, but the Wi-Fi card's MAC stays the same. (Phones often use random MACs per network, so they look different.)
+- No commands: the router's admin page (`http://192.168.1.1`) lists connected devices with name, IP and MAC.
+
+Then point `~/.ssh/config` at the new IP: edit the `HostName` line (`notepad $env:USERPROFILE\.ssh\config` in PowerShell). The first login to a new IP asks to confirm the fingerprint again, because `known_hosts` stores keys by address. Same `SHA256:uKb8...rXWE` = same Dell, type `yes`. ssh may also say `This host key is known by the following other names/addresses: ... 192.168.1.11`, which confirms it.
+
+The real fix is a DHCP reservation in the router, so the Dell always gets the same IP (Lesson 3).
+
+#### Step 1: Install the SSH server (Dell)
+
+```bash
+sudo apt update
+sudo apt install openssh-server
+systemctl status ssh.socket          # active (listening)
+systemctl status ssh                 # inactive until someone connects: socket activation
+sudo ss -tlnp | grep ':22'           # who is listening on port 22
+sudo ufw status                      # "inactive" = no firewall in the way (yet)
+ls /etc/ssh/
+```
+
+- Socket activation: systemd itself listens on port 22 (`ssh.socket`) and starts `sshd` only when a connection arrives. That's why `ss` shows the process as `systemd`, not `sshd`.
+- `ss -tlnp`: `-t` TCP, `-l` listening only, `-n` numbers instead of names, `-p` which process (needs `sudo`).
+- Local address column: `0.0.0.0:22` = every IPv4 address on this machine, `[::]:22` = every IPv6 address, `127.0.0.1:22` would mean "only from this machine itself".
+- `/etc/ssh/sshd_config` = the server's settings (`sshd_config.d/` for drop-ins, read first). `ssh_host_*_key` = the server's private identity keys, created at install, root-only. `ssh_host_*_key.pub` = the public halves.
+
+#### Step 2: Note the server's fingerprint (Dell)
+
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Prints `256 SHA256:<fingerprint> root@atrocity-old-dell (ED25519)`. The fingerprint is a short summary of the server's public host key. Note the first and last few characters.
+
+#### Step 3: First login (Acer)
+
+In PowerShell or Windows Terminal (the OpenSSH client is built into Windows, in `C:\Windows\System32\OpenSSH\`. `ssh -V` shows its version, `Get-Command ssh` shows which `ssh` runs. Git for Windows ships a second, separate `ssh` for Git Bash. Both use the same `C:\Users\ACER\.ssh` folder):
+
+```powershell
+ssh atrocity@192.168.1.8
+```
+
+First time only:
+
+```text
+The authenticity of host '192.168.1.8 (192.168.1.8)' can't be established.
+ED25519 key fingerprint is SHA256:<fingerprint>.
+Are you sure you want to continue connecting (yes/no/[fingerprint])?
+```
+
+- Compare the fingerprint with Step 2. Same = it really is my Dell. Type `yes`.
+- The key is saved in `C:\Users\ACER\.ssh\known_hosts`. From then on, ssh checks it at every login.
+- Why check: a machine pretending to be the Dell (a man-in-the-middle) would have a different key. If the key ever changes, ssh refuses with `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!`. Legit reason (Dell reinstalled): `ssh-keygen -R 192.168.1.8` on the Acer removes the old entry.
+- Then the Dell password (invisible as I type). The prompt becomes `atrocity@atrocity-old-dell:~$`, inside the Acer's window.
+
+In Windows Terminal: select text with the mouse to copy (`Ctrl + C` while selected, or right-click), paste with `Ctrl + V` or right-click. The window scrolls back.
+
+#### Step 4: Look at the session from the Dell's side (inside SSH)
+
+```bash
+w                                     # sessions: tty1 = the Dell's own screen, pts/0 = my SSH session, with FROM and WHAT
+loginctl list-sessions                # systemd-logind's list of sessions, the modern source of truth
+echo $SSH_CONNECTION                  # client IP, client port, server IP, server port
+journalctl -u ssh -n 10 --no-pager    # "Accepted password for atrocity from 192.168.1.4 port <n> ssh2"
+```
+
+- `who` is unreliable on Ubuntu 26.04: it shows user IDs instead of names and can miss SSH sessions. Ubuntu dropped the old `utmp` login file (it can't store dates after 2038), and `who`/`users`/`last` read that file. Use `w` and `loginctl` instead. For login history, if `last` shows nothing, try `wtmpdb last`.
+
+- A TCP connection = 4 numbers: client IP + client port, server IP + server port. The server port is fixed (22). The client picks a random high port (an ephemeral port), different for every connection.
+- `pts` = pseudo-terminal: a terminal that exists in software, used by SSH sessions.
+
+Leaving: `exit` (or `Ctrl + D`). Frozen session (Wi-Fi dropped): press `Enter`, then `~`, then `.` to make the Acer's ssh give up.
+
+#### Step 5 (optional): One command, no login
+
+```powershell
+ssh atrocity@192.168.1.8 "uptime"
+ssh atrocity@192.168.1.8 "df -h /" > dell-disk.txt
+```
+
+The command runs on the Dell, the output arrives on the Acer. The second one saves it to a file on the Acer.
+
+Security for now: SSH accepts any device on my home Wi-Fi that knows my password. Fine on a home LAN for this lesson. Lesson 2 replaces passwords with keys, Lesson 5 adds the firewall. Never forward port 22 on the router to the internet.
+
+#### My Lesson 1 results (Nov 30)
+
+Step 0: the Dell had a new IP.
+
+```text
+hostname -I  ->  192.168.1.11 <public IPv6>
+ip route
+default via 192.168.1.1 dev wlp3s0 proto dhcp src 192.168.1.11 metric 600
+192.168.1.0/24 dev wlp3s0 proto kernel scope link src 192.168.1.11 metric 600
+192.168.1.1 dev wlp3s0 proto dhcp scope link src 192.168.1.11 metric 600
+ping -c 4 192.168.1.1  ->  4 received, 0% packet loss, ~4.5 ms average
+```
+
+- DHCP moved the Dell from `.8` to `.11`. That's why the Acer's ping found nobody at `.8`. Fixed for good in Lesson 3 (DHCP reservation).
+
+Reading `ip route` (the routing table: where each packet goes):
+
+| Route | Meaning |
+|---|---|
+| `default via 192.168.1.1 dev wlp3s0` | Anything not covered by another route goes to the router, over Wi-Fi. This is the way to the internet. |
+| `proto dhcp` | Learned from the router's DHCP reply |
+| `src 192.168.1.11` | The address the Dell sends from |
+| `metric 600` | Priority when two routes compete, lower wins. Netplan gives Wi-Fi 600 and Ethernet 100, so a cable would be preferred. |
+| `192.168.1.0/24 ... proto kernel scope link` | The LAN itself: reachable directly, no gateway needed. Added by the kernel when the IP was assigned. |
+| `192.168.1.1 ... scope link` | A direct route to the router, from DHCP |
+
+Reading `ping`:
+- `icmp_seq=1..4`: ping uses ICMP, a control protocol beside TCP and UDP. Each reply is numbered, so gaps = lost packets.
+- `ttl=64`: Time To Live. Each router a packet passes lowers it by 1, and it's dropped at 0 (stops packets looping forever). 64 is the usual starting value on Linux, so the router answered with 0 hops in between.
+- `time=3.6–6.2 ms`: round trip over Wi-Fi. Wired would be under 1 ms.
+- `rtt min/avg/max/mdev`: round-trip time summary. `mdev` = how much it varies (jitter).
+
+Step 1: `openssh-server` was already installed (`already the newest version`).
+
+```text
+ssh.socket - OpenBSD Secure Shell server socket
+   Loaded: loaded (/usr/lib/systemd/system/ssh.socket; enabled; preset: enabled)
+   Active: active (listening) since Mon 2026-11-30 17:24:12 UTC
+ Triggers: ssh.service
+   Listen: 0.0.0.0:22 (Stream)
+           [::]:22 (Stream)
+```
+
+- `enabled` + `active (listening)` since boot. `Listen: 0.0.0.0:22` and `[::]:22` = every IPv4 and IPv6 address. `Stream` = TCP.
+- `Triggers: ssh.service` = the socket starts the service on the first connection. The journal proves it: `Starting ssh.service` at 20:48:58, then `Accepted password` at 20:49:23.
+
+Step 2: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub.` failed with `No such file or directory`: a dot after `.pub` became part of the file name. Redo without it, and compare with what the Acer showed (`SHA256:uKb8...rXWE`). The Acer also prints what it saved: `ssh-keygen -lF 192.168.1.11` in PowerShell.
+
+Step 3: first login worked.
+
+```text
+PS C:\Users\ACER> ssh atrocity@192.168.1.11
+>>
+The authenticity of host '192.168.1.11 (192.168.1.11)' can't be established.
+ED25519 key fingerprint is SHA256:uKb8...rXWE.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added '192.168.1.11' (ED25519) to the list of known hosts.
+```
+
+- `>>` = PowerShell's "continue the line" prompt: it thought the command was unfinished (usually a stray quote, `|` or backtick at the end of a pasted line). The next `Enter` ran it.
+- The login banner is the same MOTD as on the console, plus a system summary: `/` 6.4% of 114 GB used, memory 5%, 61 °C, 184 processes. And `19 updates can be applied immediately. 18 of these updates are standard security updates.`
+
+Step 4:
+
+```text
+echo $SSH_CONNECTION  ->  192.168.1.4 53500 192.168.1.11 22
+sshd-session[4213]: Accepted password for atrocity from 192.168.1.4 port 53500 ssh2
+who  ->  1000 seat0 ... / 1000 tty1 ...      (UIDs instead of names, SSH session missing)
+```
+
+- `192.168.1.4 53500` = the Acer and the random port it picked. `192.168.1.11 22` = the Dell and SSH's port. The journal's `port 53500` matches.
+- `sshd-session`: since OpenSSH 10, each login is handled by a separate `sshd-session` process, while `sshd` only listens.
+- `who`: see the note in Step 4 above. Use `w` and `loginctl list-sessions`.
+
+Next: install the 19 updates (now easy to read over SSH), then Lesson 2.
+
+```bash
+apt list --upgradable
+sudo apt update
+sudo apt upgrade                       # read the list, Y
+ls /var/run/reboot-required 2>/dev/null && cat /var/run/reboot-required.pkgs
+```
+
+- The last line prints which packages need a reboot (usually a new kernel), or nothing if none do. `&&` = only show the list if the file exists.
+- A reboot over SSH ends the session. Reconnect after ~30 s.
+
+### Lesson 2: SSH keys
+
+Goal: log in with a key instead of a password, give the Dell a short name (`ssh dell`), then switch password logins off.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Public-key cryptography | Keys come in pairs. What one key signs, only its partner can verify. One half can be public, the other must stay secret. |
+| Private key | The secret half. Stays on the Acer, never copied, never pasted, never committed to git. `id_ed25519_dell` |
+| Public key | The shareable half, one line of text. Goes to every server I want to log in to. `id_ed25519_dell.pub` |
+| Passphrase | A password that encrypts the private key on disk. A stolen key file is useless without it. Typed on the Acer only, never sent anywhere. |
+| `authorized_keys` | `~/.ssh/authorized_keys` on the server: the public keys allowed to log in as that user, one per line |
+| `known_hosts` | `~/.ssh/known_hosts` on the client: the host keys of servers I've already trusted |
+| Host key / user key | The host key proves the server is the real Dell. The user key proves I'm really me. Two directions, two key pairs. |
+| ssh-agent | A background program that holds unlocked keys in memory, so the passphrase is typed once, not every login |
+| Ed25519 | The modern key type: short, fast, secure. RSA still works but needs 3072+ bits. Use Ed25519. |
+| Fingerprint | A short hash of a public key (`SHA256:...`), for comparing keys by eye |
+
+How a key login works:
+
+1. The Acer says: "log me in as atrocity, with this public key".
+2. The Dell looks for that public key in `/home/atrocity/.ssh/authorized_keys`.
+3. The Dell asks the Acer to sign data that's unique to this one session.
+4. The Acer signs it with the private key (unlocked by the passphrase or the agent).
+5. The Dell checks the signature with the public key. Match = logged in.
+
+The private key never crosses the network, and the signature is useless for any other session. Nothing a server or an eavesdropper sees can be reused. Bots on the internet guess passwords on port 22 all day. Against a key, guessing is hopeless.
+
+The two directions:
+
+| | Proves | Private half lives on | Public half saved in |
+|---|---|---|---|
+| Host key | "This is really the Dell" | Dell, `/etc/ssh/ssh_host_ed25519_key` | Acer, `known_hosts` (added when I typed `yes`) |
+| User key | "This is really atrocity on the Acer" | Acer, `~/.ssh/id_ed25519_dell` | Dell, `~/.ssh/authorized_keys` |
+
+#### What's already on the Acer
+
+Checked from Kiro (Dec 1, read-only, file names only):
+
+```text
+C:\Users\ACER\.ssh
+  id_ed25519        Jan 5 2026   existing private key (probably GitHub or another server)
+  id_ed25519.pub    Jan 5 2026
+  known_hosts       now includes the Dell (192.168.1.11)
+  known_hosts.old   previous version, kept by ssh when it rewrites the file
+ssh-agent service: Stopped, StartType Disabled (the Windows default)
+```
+
+So: don't overwrite `id_ed25519`. A plain `ssh-keygen` offers to replace it, and whatever uses it would stop working. Make a separate key for the Dell with `-f`.
+
+#### Step 1: Create a key for the Dell (Acer, PowerShell)
+
+```powershell
+ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519_dell -C "acer-to-dell"
+```
+
+- `-t ed25519`: key type. `-f`: file name, so the existing `id_ed25519` is untouched. `-C`: a label stored in the `.pub` file, so I can tell keys apart later in `authorized_keys`.
+- These commands are PowerShell. The prompt shows which shell is open: `PS C:\Users\ACER>` = PowerShell, `C:\Users\ACER>` = Command Prompt (cmd), `$` = bash. Each writes "my home folder" differently:
+
+| Shell | Home folder | Example |
+|---|---|---|
+| PowerShell | `$env:USERPROFILE` | `$env:USERPROFILE\.ssh\id_ed25519_dell` |
+| cmd | `%USERPROFILE%` | `%USERPROFILE%\.ssh\id_ed25519_dell` |
+| bash (Dell, Git Bash) | `~` or `$HOME` | `~/.ssh/id_ed25519_dell` |
+| Any of them | the full path | `C:\Users\ACER\.ssh\id_ed25519_dell` |
+
+- `USERPROFILE` is the variable's name, not a placeholder: its value is `C:\Users\ACER`. Check: `echo $env:USERPROFILE` (PowerShell) or `echo %USERPROFILE%` (cmd).
+- Environment variable = a named value the system hands to every program (`USERPROFILE`, `PATH`, `HOME`). One that doesn't exist is silently empty, so a typo in the name breaks the path without any warning. List them: `Get-ChildItem env:` (PowerShell), `set` (cmd), `env` (Linux). Phase 3 uses them for app settings (`PORT`, `DATABASE_URL`).
+
+Opening PowerShell on the Acer:
+- `Win + X`, then "Terminal" (or "Windows PowerShell"). Or Start menu, type `powershell`, Enter.
+- Already in cmd? Type `powershell` and press Enter. The prompt changes to `PS ...>` in the same window. `exit` goes back to cmd.
+- "Run as administrator" opens in `C:\Windows\System32`. Admin is only needed for the ssh-agent setup (Step 4). Use a normal window for everything else.
+
+Moving around on Windows (same idea as Linux):
+
+| Task | cmd | PowerShell | Linux |
+|---|---|---|---|
+| Go to a folder | `cd C:\Users\ACER\.ssh` | `cd $env:USERPROFILE\.ssh` | `cd ~/.ssh` |
+| Go home | `cd %USERPROFILE%` | `cd ~` | `cd ~` |
+| Where am I | `cd` (no argument) | `pwd` | `pwd` |
+| List files | `dir` | `ls` or `dir` | `ls` |
+| Show a file | `type file` | `cat file` or `type file` | `cat file` |
+
+A folder path on its own isn't a command. Typing `C:\Users\ACER\.ssh` gives `'C:\Users\ACER\.ssh' is not recognized as an internal or external command`. Put `cd` in front to go there, or just use the full path inside a command.
+
+My key: first made Dec 3 (`SHA256:I9zc...P0sg`, passphrase forgotten), replaced Dec 8 01:34 by `256 SHA256:cFDpTT/0VBoQc0OzrKdo7v8/HQXvB6pk4kAGk/A0Luk acer-to-dell (ED25519)`, no passphrase. Show it again: `ssh-keygen -lf $env:USERPROFILE\.ssh\id_ed25519_dell.pub`. A fingerprint of a public key isn't secret.
+
+Check the passphrase works: `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell` asks for it and prints the public key. Forgotten? The key isn't used anywhere yet, so make it again and answer `y` to `Overwrite`.
+- Passphrase: pick one I'll remember. With the agent (Step 4) it's typed rarely.
+- If it asks `Overwrite (y/n)?`, the name is wrong: answer `n`.
+- Prints the new key's fingerprint and a "randomart" picture (the same fingerprint drawn as a pattern).
+- Done (Dec 3, 02:03): `id_ed25519_dell` and `id_ed25519_dell.pub` created, with a passphrase. `id_ed25519` (Jan 5) untouched.
+
+Checking or changing the passphrase (see doubt #18 in [linux-doubts.md](linux-doubts.md)):
+
+| Command | What it does |
+|---|---|
+| `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell` | Print the public key, worked out from the private key (`-y`). It has to unlock the key first, so it asks for the passphrase: a safe "do I still remember it?" test. |
+| `ssh-keygen -p -f $env:USERPROFILE\.ssh\id_ed25519_dell` | Change the passphrase (`-p`): the old one, then the new one twice. `Enter` at both new prompts = no passphrase. The key itself stays the same, so the `.pub` still matches. |
+
+- A forgotten passphrase can't be recovered or reset. Make a new key instead: re-run the Step 1 command and answer `y` to `Overwrite (y/n)?`, but only when it names `id_ed25519_dell` and that key isn't on any server yet.
+
+#### Step 2: Put the public key on the Dell
+
+```powershell
+scp $env:USERPROFILE\.ssh\id_ed25519_dell.pub atrocity@192.168.1.11:acer-to-dell.pub
+```
+
+- `scp <source> <user>@<host>:<destination>`: secure copy over SSH. A destination without `/` is relative to my home on the Dell. Asks for the Dell password, one of the last times.
+- Copy files the other way: `scp atrocity@192.168.1.11:<file> .` (`.` = the current folder on the Acer).
+
+Then on the Dell (in the SSH session):
+
+```bash
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+cat ~/acer-to-dell.pub >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+rm ~/acer-to-dell.pub
+ls -la ~/.ssh
+cat ~/.ssh/authorized_keys      # one line: ssh-ed25519 AAAA... acer-to-dell
+```
+
+- `>>` appends, so several keys (one per device) can live in the file.
+- `700` / `600`: sshd's StrictModes check refuses key files that other users could write to. With my umask `0002`, a new file would be `664`. 700 on the folder and 600 on the file is the safe standard on every server.
+- One-command alternative from PowerShell (Linux has `ssh-copy-id` for this, Windows doesn't):
+
+```powershell
+type $env:USERPROFILE\.ssh\id_ed25519_dell.pub | ssh atrocity@192.168.1.11 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+#### Step 3: Log in with the key (Acer)
+
+```powershell
+ssh -i $env:USERPROFILE\.ssh\id_ed25519_dell atrocity@192.168.1.11
+```
+
+- `-i`: which private key to use.
+- It asks `Enter passphrase for key '...id_ed25519_dell':`. That's the key's passphrase, checked on the Acer, not the Dell password.
+
+Proof on the Dell:
+
+```bash
+journalctl -u ssh -n 5 --no-pager    # Accepted publickey for atrocity from 192.168.1.4 port <n> ssh2: ED25519 SHA256:<fp>
+```
+
+Compare `<fp>` with `ssh-keygen -lf $env:USERPROFILE\.ssh\id_ed25519_dell.pub` on the Acer: same key.
+
+Without `-i`, ssh only tries the default names (`id_ed25519`, `id_rsa`...). The old key isn't in `authorized_keys`, so it falls back to the password. Step 5 fixes that.
+
+#### Step 4: ssh-agent, type the passphrase once (Acer)
+
+In PowerShell as Administrator (right-click PowerShell → Run as administrator), one time:
+
+```powershell
+Get-Service ssh-agent | Set-Service -StartupType Automatic
+Start-Service ssh-agent
+Get-Service ssh-agent                  # Status: Running
+```
+
+Then in a normal PowerShell:
+
+```powershell
+ssh-add $env:USERPROFILE\.ssh\id_ed25519_dell     # passphrase once
+ssh-add -l                                         # the key's fingerprint = loaded
+```
+
+- Windows' agent keeps added keys across reboots, protected by my Windows login. Trade-off: anyone using my unlocked Windows account can use the key. Lock the screen when away (`Win + L`).
+- Remove it from the agent: `ssh-add -d $env:USERPROFILE\.ssh\id_ed25519_dell`.
+- The agent works with Windows' own `ssh` (PowerShell), not Git Bash's.
+
+#### Step 5: A short name: `~/.ssh/config` (Acer)
+
+```powershell
+New-Item -ItemType File -Path $env:USERPROFILE\.ssh\config
+notepad $env:USERPROFILE\.ssh\config
+```
+
+```text
+Host dell
+    HostName 192.168.1.11
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+```
+
+| Line | Meaning |
+|---|---|
+| `Host dell` | The nickname I type |
+| `HostName` | The real address. When the IP changes, edit this one line. |
+| `User` | Login name, so no `atrocity@` |
+| `IdentityFile` | Which key |
+| `IdentitiesOnly yes` | Offer only this key, not every key in the agent. Avoids `Too many authentication failures` once there are several keys. |
+
+- `New-Item` first: Notepad adds `.txt` to a new file name without an extension. The file must be called exactly `config`.
+- Don't create it with `echo ... > config` in PowerShell 5.1: that writes UTF-16 text, which ssh can't read.
+
+Then:
+
+```powershell
+ssh dell
+ssh dell "uptime"
+scp .\somefile.txt dell:~/
+```
+
+#### Step 6: Switch password logins off (Dell)
+
+Only after `ssh dell` works with the key. Keep one SSH session open the whole time, so a mistake can be undone from it. The Dell's own keyboard and screen are the final fallback.
+
+```bash
+ls /etc/ssh/sshd_config.d/
+sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication)"
+```
+
+- `sshd -T`: print the effective config, after reading every file. `-t` (lowercase) only checks the syntax.
+- sshd uses the first value it reads for each setting. `/etc/ssh/sshd_config` starts with `Include /etc/ssh/sshd_config.d/*.conf`, read in alphabetical order. So a file named `00-...` wins over, for example, a `50-cloud-init.conf` that says `PasswordAuthentication yes`.
+
+```bash
+sudo nano /etc/ssh/sshd_config.d/00-keys-only.conf
+```
+
+```text
+# Phase 2, Lesson 2: keys only
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+```
+
+```bash
+sudo sshd -t                     # no output = valid
+sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin)"
+sudo systemctl reload ssh        # re-read the config. Open sessions stay connected.
+```
+
+- `KbdInteractiveAuthentication`: the other way of typing a password (prompt-based). Off too, or passwords would still get in that way.
+- `PermitRootLogin no`: nobody logs in as root directly. Admins log in as themselves and use sudo.
+
+Test from the Acer, in a new window:
+
+```powershell
+ssh dell                                                                                  # works, with the key
+ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password atrocity@192.168.1.11 # Permission denied (publickey).
+```
+
+`Permission denied (publickey)` = the server now offers only one way in: a key.
+
+Undo: `sudo rm /etc/ssh/sshd_config.d/00-keys-only.conf`, then `sudo systemctl reload ssh`.
+
+If the Acer's key is ever lost: log in at the Dell's console, add the new device's public key to `~/.ssh/authorized_keys`. Remove a lost device's access: delete its line from that file.
+
+#### Lesson 2 in Git Bash (my choice, Dec 8)
+
+Git Bash uses the same commands as the Dell and shares the `C:\Users\ACER\.ssh` folder with Windows' ssh. See doubt #19 for the differences.
+
+Step 2, check the key arrived (Dell):
+
+```bash
+ls -la ~/.ssh                   # always prints at least . and .., plus authorized_keys
+cat ~/.ssh/authorized_keys      # ssh-ed25519 AAAA... acer-to-dell
+```
+
+- `mkdir -p`, `chmod`, `cat >>` and `rm` print nothing when they work. Linux's rule of silence: no news is good news. Errors always print.
+- Key missing? Copy it with `ssh-copy-id` from Git Bash (Acer). It logs in with the password, creates `~/.ssh` with the right permissions, and appends the key. Run twice, it skips keys that are already there.
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8
+```
+
+My result (Dec 8): `cat ~/.ssh/authorized_keys` → one line, `ssh-ed25519 AAAAC3Nza...6/GI0 acer-to-dell`. Its fingerprint (`SHA256:I9zc...P0sg`) matches `id_ed25519_dell.pub` on the Acer, so the right key is installed.
+
+- Compare two keys without reading the long line by eye: `echo "<key line>" | ssh-keygen -lf -`. The `-` means "read from stdin instead of a file".
+- The line has three parts: key type (`ssh-ed25519`), the key itself (base64 text), and the comment from `-C`.
+- A public key is safe to show. Only the private key (`id_ed25519_dell`, no `.pub`) must never be pasted anywhere.
+
+Step 3, test the key (Git Bash):
+
+```bash
+ssh -i ~/.ssh/id_ed25519_dell atrocity@192.168.1.8
+```
+
+- Asks `Enter passphrase for key`, I type it, I'm in: the key works. Then on the Dell: `journalctl -u ssh -n 5 --no-pager` → `Accepted publickey`.
+- Asks the passphrase and then `password:` anyway: the passphrase was wrong or empty, so ssh skipped the key (see below).
+- Asks only `password:`: the key isn't in `authorized_keys`. Run `ssh-copy-id` above.
+
+My first try (Dec 7, 19:51): passphrase prompt, then password prompt. Journal: `Accepted password for atrocity from 192.168.1.4`. The key wasn't used.
+
+Which side failed? Ask the Dell if it accepts the key, without logging in (Git Bash, Acer):
+
+```bash
+ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8 exit 2>&1 | grep -iE "offering|accepts key|denied"
+```
+
+```text
+debug1: Offering public key: /c/Users/ACER/.ssh/id_ed25519_dell.pub ED25519 SHA256:I9zc...P0sg explicit
+debug1: Server accepts key: /c/Users/ACER/.ssh/id_ed25519_dell.pub ED25519 SHA256:I9zc...P0sg explicit
+atrocity@192.168.1.8: Permission denied (publickey,password).
+```
+
+- `-v` (verbose): print every step of the connection. `-vv`, `-vvv` = more detail. The first tool for any SSH problem.
+- `-i <file>.pub`: offer only the public half. The server says whether it would accept it before any secret is needed.
+- `BatchMode=yes`: never ask for anything, fail instead. `Permission denied` at the end is expected: no private key was used.
+- `Server accepts key` = the Dell side is right (`authorized_keys`, permissions). So the problem was on the Acer: the passphrase.
+- Empty passphrase (just `Enter`) = ssh skips that key silently and moves on to the password. A wrong one = `Bad passphrase, try again`.
+
+Check the passphrase on its own (Git Bash):
+
+```bash
+ssh-keygen -y -f ~/.ssh/id_ed25519_dell
+```
+
+- Prints `ssh-ed25519 AAAA... acer-to-dell` = correct passphrase. Then run the Step 3 command again and type it.
+- `incorrect passphrase supplied to decrypt private key` = wrong. Forgotten? Make a new key and replace the old one:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_dell -C "acer-to-dell"     # Overwrite? y. New passphrase I'll remember.
+ssh-copy-id -i ~/.ssh/id_ed25519_dell.pub atrocity@192.168.1.8        # password login still works, so this is fine
+```
+
+Then on the Dell, remove the old key's line:
+
+```bash
+ssh-keygen -lf ~/.ssh/authorized_keys       # one fingerprint per line
+nano ~/.ssh/authorized_keys                 # delete the line that isn't the new key (Ctrl + K), save
+```
+
+Step 5 before Step 4, the config file (Git Bash on the Acer, not on the Dell):
+
+```bash
+nano ~/.ssh/config
+```
+
+```text
+Host dell
+    HostName 192.168.1.8
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+```
+
+- `AddKeysToAgent yes`: after the first passphrase, the key goes into the running agent, so later logins in that window don't ask.
+- The same file works for Windows' ssh too.
+- `~/.ssh/config` configures the client, so it lives on the machine I connect from. I first made it on the Dell by mistake (in the SSH session): there it would configure ssh going out from the Dell, and the key it names doesn't exist there. Removed with `rm ~/.ssh/config` on the Dell.
+- Which machine am I on? The prompt says. Git Bash on the Acer: `ACER@<pc-name> MINGW64 ~`. The Dell: `atrocity@atrocity-old-dell:~$`.
+
+Nested sessions: I then ran `ssh ... atrocity@192.168.1.8` inside the Dell session, so the Dell logged in to itself (Acer → Dell → Dell). The prompt looks the same in both, so it's easy to miss.
+
+- Clues: `Warning: Identity file /home/atrocity/.ssh/id_ed25519_dell not accessible` (a Linux path: ssh was running on the Dell), and the journal line `Accepted password for atrocity from 192.168.1.8`, which is the Dell's own IP.
+- Check: `echo $SSH_CONNECTION`. Inner session = `192.168.1.8 <port> 192.168.1.8 22`. Outer session = `192.168.1.4 <port> 192.168.1.8 22`.
+- Get out: `exit` once per level.
+- Useful side effect: the Dell showed its own host key fingerprint, `SHA256:uKb8/UQSTd2MrIOTEaXcDDhXXkNH7Lnf4pD57z/rXWE`. Same as the Acer saw on first connect, and the same `ssh -v` shows (`Server host key`). The Lesson 1 fingerprint check is done.
+- It also created `~/.ssh/known_hosts` on the Dell, with the Dell itself in it. Harmless.
+
+Step 4, an agent in Git Bash: add to `~/.bashrc` on the Acer (`nano ~/.bashrc`):
+
+```bash
+# One ssh-agent per Git Bash window, stopped when the window closes
+if [ -z "$SSH_AUTH_SOCK" ]; then
+  eval "$(ssh-agent -s)" > /dev/null
+  trap 'ssh-agent -k > /dev/null' EXIT
+fi
+```
+
+- `ssh-agent -s` prints two variables (`SSH_AUTH_SOCK`, `SSH_AGENT_PID`). `eval` runs that output, so this shell knows where the agent is.
+- `[ -z "$SSH_AUTH_SOCK" ]`: only if no agent is known yet. `trap ... EXIT`: kill the agent when the window closes, so they don't pile up.
+- Open a new Git Bash window to load it. First `ssh dell` asks the passphrase, the rest in that window don't. `ssh-add -l` lists loaded keys.
+- First time Git Bash sees a `~/.bashrc` without a `~/.bash_profile`, it prints a warning and creates `~/.bash_profile` that loads `~/.bashrc`. That's fine.
+- Skipping the agent is fine too: then every login asks for the passphrase.
+
+Then: `ssh dell`, `ssh dell "uptime"`, `scp file.txt dell:~/`.
+
+### Lesson 5: Firewall (UFW)
+
+Goal: block every incoming connection by default, allow only SSH from the home Wi-Fi, and prove it works. Lesson 4 showed why: any program listening on `0.0.0.0` was reachable from the whole Wi-Fi, and the Dell has a public IPv6 address.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Firewall | Rules that decide which network packets may enter or leave a machine |
+| netfilter | The packet-filtering part of the Linux kernel. It does the actual work. |
+| nftables / iptables | Tools that load rules into netfilter. On Ubuntu, `iptables` is a compatibility layer on top of nftables. |
+| UFW | Uncomplicated Firewall: Ubuntu's simple front end. I type `ufw allow 22/tcp`, it writes the netfilter rules. |
+| Inbound / outbound | Traffic arriving at / leaving the Dell |
+| Default policy | What happens to a packet that no rule matches |
+| Stateful | The firewall tracks connections (conntrack). Replies to connections the Dell started itself are let in automatically, so DNS, `apt update` and `curl` keep working under "deny incoming". |
+| allow | Let it in |
+| deny | Drop it silently. The sender hears nothing and gives up: `Connection timed out`. |
+| reject | Refuse it. The sender gets an error at once: `Connection refused`. |
+| limit | Allow, but block an address that opens 6 or more connections within 30 seconds. Slows down password-guessing bots. |
+| First match wins | Rules are checked top to bottom, and the first one that matches decides. `ufw status numbered` shows the order. |
+
+The plan:
+
+```text
+Default incoming:  deny     everything that arrives is dropped...
+Default outgoing:  allow    ...except replies to the Dell's own connections
+Exception:         TCP 22 from 192.168.1.0/24 only (home Wi-Fi)
+```
+
+- LAN-only SSH: `ssh dell` from the Acer keeps working, but nothing outside `192.168.1.x` can reach port 22. The rule is IPv4-only, so SSH over the public IPv6 address is blocked completely.
+- Tailscale (Lesson 7) will get its own rule for its own interface.
+
+Allowed without any rule (UFW's built-in rules in `/etc/ufw/before.rules` and `before6.rules`):
+
+| Built-in | Why |
+|---|---|
+| Loopback (`lo`) | Everything inside the Dell: `127.0.0.53` DNS, `localhost` connections |
+| Replies to the Dell's own connections | Stateful filtering |
+| DHCP replies (UDP 67 → 68, and DHCPv6) | Keeps the IP lease from the router |
+| Ping (ICMP echo request) | So `ping 192.168.1.8` still answers |
+| Essential ICMPv6 | IPv6 can't work without it (neighbour discovery, router adverts) |
+| mDNS (UDP 5353 multicast) | Local name discovery |
+
+#### Command reference
+
+| Command | What it does |
+|---|---|
+| `sudo ufw status verbose` | On or off, default policies, logging, every rule |
+| `sudo ufw status numbered` | Rules with their numbers, in the order they're checked |
+| `sudo ufw show added` | Rules added so far, as commands. Works before `enable`. |
+| `sudo ufw show listening` | Every listening port and the rule that applies to it |
+| `sudo ufw default deny incoming` | Default policy for inbound traffic |
+| `sudo ufw allow 22/tcp` | Port 22 from anywhere, IPv4 and IPv6 |
+| `sudo ufw allow from <net> to any port <p> proto tcp` | A port from one network only |
+| `... comment 'text'` | A note shown in `status`. Explains later why a rule exists. |
+| `sudo ufw deny` / `reject` / `limit <rule>` | The other actions |
+| `sudo ufw insert 1 <rule>` | Put a rule at the top |
+| `sudo ufw delete <number>` | Remove a rule by its number |
+| `sudo ufw delete <rule>` | Remove a rule by repeating it |
+| `sudo ufw enable` / `disable` | Switch on (and at every boot) / off |
+| `sudo ufw reload` | Re-read the rule files |
+| `sudo ufw reset` | Delete all rules and switch off. Keeps a backup of the old rule files. |
+| `sudo ufw logging low` / `medium` / `off` | How much gets logged. `low` = blocked packets. |
+| `sudo ufw app list` / `app info <name>` | Ready-made profiles from `/etc/ufw/applications.d/` |
+| `sudo iptables -S` | Every IPv4 rule UFW wrote into the kernel, printed as commands. `\| wc -l` counts them. `ip6tables -S` for IPv6. See doubt #25. |
+| `sudo iptables -S \| grep -- '--dport 22'` | Find one rule. `--` = "options end here", so grep searches for `--dport 22` instead of treating it as an option. |
+| `sudo iptables -L <chain> -v -n` | One chain's rules as a table, with counters. `-L` = list, `-v` = add the `pkts` / `bytes` each rule has matched (back to 0 at reboot and when UFW reloads), `-n` = numbers instead of names. Example: `sudo iptables -L ufw-not-local -v -n`. |
+
+#### Part 1: Look first (read-only)
+
+```bash
+dpkg -l ufw                       # ii = installed (part of ubuntu-server). Missing: sudo apt install ufw
+sudo ufw status verbose           # Status: inactive
+grep IPV6 /etc/default/ufw        # IPV6=yes: every rule covers IPv4 and IPv6
+sudo ufw app list                 # OpenSSH
+sudo ufw app info OpenSSH         # Ports: 22/tcp
+```
+
+#### Part 2: Rules first, then switch on
+
+Lockout risk: if UFW starts without the SSH rule, `ssh dell` stops working. Rule first, enable second. Keep the current SSH session open. Fallback if it goes wrong: open the lid, log in at the Dell's console, `sudo ufw disable`.
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+sudo ufw show added               # read it: the SSH rule must be there
+```
+
+Optional safety net, like `netplan try`:
+
+```bash
+sudo systemd-run --unit=ufw-undo --on-active=5min /usr/sbin/ufw disable
+systemctl list-timers ufw-undo.timer     # shows when it fires
+```
+
+- `systemd-run --on-active=5min` = a one-off timer: in 5 minutes, systemd runs `ufw disable`. Locked out = wait 5 minutes and SSH works again.
+- Once everything works, cancel it: `sudo systemctl stop ufw-undo.timer`.
+
+Switch on:
+
+```bash
+sudo ufw enable                   # "Command may disrupt existing ssh connections. Proceed with operation (y|n)?"  y
+sudo ufw status verbose
+systemctl is-enabled ufw          # enabled = comes back at every boot
+```
+
+Expected:
+
+```text
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+```
+
+- The open SSH session survives: it's an existing connection, and the stateful rules let it carry on.
+- `deny (routed)` = the Dell doesn't pass traffic through for other machines. Matters later for Docker (Phase 4) and Tailscale (Lesson 7).
+- `New profiles: skip` = installing a package with a UFW profile doesn't open anything by itself.
+- Boot: `ENABLED=yes` is written to `/etc/ufw/ufw.conf`, and `ufw.service` loads the rules at boot.
+
+#### Part 3: Test it
+
+1. Acer, a new Git Bash window: `ssh dell`. Works = the SSH rule is right. Then cancel the safety net (`sudo systemctl stop ufw-undo.timer`).
+
+2. A blocked port, knocked from the street:
+
+```bash
+nc -l 5000                                                   # Dell, window A
+curl -v --connect-timeout 5 telnet://192.168.1.8:5000        # Acer, window B
+```
+
+- Before the firewall: `Established connection`. Now: `Connection timed out after 500x milliseconds`. `deny` dropped the knock without a word, so curl waited and gave up.
+- `--connect-timeout 5` = give up after 5 s instead of the default ~2 minutes.
+
+3. The inside door still works. Dell, a second `ssh dell` window, while `nc -l 5000` runs:
+
+```bash
+nc localhost 5000                 # type a line: it arrives. Loopback is never filtered.
+```
+
+4. The firewall's log:
+
+```bash
+journalctl -k --since "5 min ago" | grep "UFW BLOCK" | tail -n 3
+```
+
+```text
+[UFW BLOCK] IN=wlp3s0 OUT= MAC=<macs> SRC=192.168.1.12 DST=192.168.1.8 LEN=52 ... TTL=128 ... PROTO=TCP SPT=<port> DPT=5000 WINDOW=64240 RES=0x00 SYN URGP=0
+```
+
+| Field | Meaning |
+|---|---|
+| `IN=wlp3s0` | Arrived on the Wi-Fi interface |
+| `MAC=` | Both MAC addresses (keep out of the notes) |
+| `SRC` / `DST` | From the Acer, to the Dell |
+| `TTL=128` | Windows starts its packets at 128, Linux at 64: the sender is a Windows machine |
+| `PROTO=TCP SPT=... DPT=5000` | TCP, from the Acer's random port to port 5000 |
+| `SYN` | The first packet of the TCP handshake: someone trying to open a connection |
+
+- `-k` = kernel messages. The log is written by netfilter inside the kernel. `/var/log/ufw.log` has the same lines.
+- Expect some noise too: blocked broadcasts and multicast from other devices on the Wi-Fi (`DST=192.168.1.255`, `224.0.0.x`, `ff02::...`). Normal.
+- Hide the router's IGMP noise to see the rest: `journalctl -k -b | grep 'UFW BLOCK' | grep -v 'PROTO=2'`. `-b` = this boot only, `grep -v` = drop the lines that match.
+
+#### Part 4: Opening and closing a port
+
+Open 5000 to the home Wi-Fi for a test, then remove it again. The same steps will open a test port for the Node.js API in Phase 3.
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 5000 proto tcp comment 'nc test'
+sudo ufw status numbered
+```
+
+Repeat the knock from Part 3: `Established connection` again. Then remove the rule:
+
+```bash
+sudo ufw status numbered          # [ 2] 5000/tcp   ALLOW IN   192.168.1.0/24   # nc test
+sudo ufw delete 2                 # shows the rule, asks to confirm: y
+sudo ufw status numbered          # only the SSH rule left
+```
+
+- Numbers shift after each delete. Always list again before deleting the next one.
+- Never delete rule 1 (SSH) by mistake. Read the line it shows before answering `y`.
+
+Optional, deny vs reject:
+
+```bash
+sudo ufw reject from 192.168.1.0/24 to any port 5001 proto tcp comment 'reject test'
+```
+
+Acer: `curl -v --connect-timeout 5 telnet://192.168.1.8:5001` → `Connection refused`, without waiting. Remove it with `sudo ufw delete` afterwards.
+
+| | `deny` (drop) | `reject` |
+|---|---|---|
+| Sender sees | Nothing, then `timed out` | `Connection refused` at once |
+| Good for | Strangers: they learn nothing, and slow scans waste their time | Trusted networks: programs fail fast instead of hanging |
+
+#### Two layers, and what comes later
+
+Two separate protections, both worth having (defence in depth):
+1. The listen address: a program on `127.0.0.1` is an inside door, unreachable from the network even with no firewall.
+2. The firewall: even a program that listens on `0.0.0.0` by mistake stays unreachable unless a rule allows it.
+
+Coming later:
+- Phase 3: Node.js on 3000, databases on 5432 / 27017 / 6379. Databases on `127.0.0.1` only. The API gets a temporary LAN rule for testing, then sits behind Nginx.
+- Phase 4, Docker: ports published with `-p 8080:80` bypass UFW, because Docker inserts its own netfilter rules ahead of UFW's. Fix: publish to `127.0.0.1:8080:80`, or put rules in Docker's `DOCKER-USER` chain.
+- Lesson 7, Tailscale: `sudo ufw allow in on tailscale0`.
+- Phase 5: `sudo ufw allow 80,443/tcp` for Nginx, only when a site really needs to be reachable.
+
+Undo everything: `sudo ufw disable` (rules kept) or `sudo ufw reset` (rules deleted).
+
+#### My Lesson 5 results (Dec 18)
+
+```text
+dpkg -l ufw              ii  ufw  0.36.2-9build1
+sudo ufw status verbose  Status: inactive
+grep IPV6 /etc/default/ufw   IPV6=yes
+sudo ufw enable          Firewall is active and enabled on system startup
+sudo ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+```
+
+- `disabled (routed)` (not `deny`): the kernel's IP forwarding is off, so there's nothing to route. It changes once Docker or Tailscale switch forwarding on.
+- Tested from the Acer by Kiro (read-only probes, no login), firewall on, SSH rule in place: port 5000 → `Connection timed out after 5010 milliseconds` (before the firewall: `refused` or `Established`). Port 22 → sshd answered, offering `publickey`. Firewall works.
+- My own `curl telnet://192.168.1.8:5000` ran on the Dell, so it connected (`Established`) even with no rule for 5000. A machine talking to its own address goes through the loopback interface internally, and UFW never filters loopback. To test the firewall, the knock must come from another machine.
+- `systemd-run` the second time: `Unit ufw-undo.timer was already loaded`. Only one unit per name at a time. When the first timer fired (after 5 minutes, it ran `ufw disable`), the name was free again. That's also why `ufw enable` had to be run again.
+
+The `UFW BLOCK` lines:
+
+```text
+[UFW BLOCK] IN=wlp3s0 OUT= MAC=<macs> SRC=192.168.1.1 DST=224.0.0.1 LEN=32 TOS=0x00 PREC=0x00 TTL=1 ID=... DF PROTO=2
+```
+
+- From the router, every 15 s, to `224.0.0.1` ("all hosts on this network", a multicast address). `PROTO=2` = IGMP: the router asking "which multicast groups are you in?". `TTL=1` = never leaves the LAN. Harmless noise, blocked because no rule allows it.
+- `MAC=` holds 14 bytes: destination MAC (6), source MAC (6), and `08:00` = "an IPv4 packet follows".
+- UFW's logging is rate-limited: about 3 lines a minute after a first burst of 10 (`limit: avg 3/min burst 10` in `sudo iptables -L ufw-not-local -v -n`). The log is a sample. The rule counters count every packet.
+- Dec 23: a second kind of line, `SRC=192.168.1.13 DST=192.168.1.1 ... PROTO=UDP`: another device's packets for the router, handed to the Dell. See the troubleshooting log.
+
+Mistake: I deleted the SSH rule.
+
+```text
+[ 1] 22/tcp     ALLOW IN  192.168.1.0/24   # SSH from home LAN
+[ 2] 5000/tcp   ALLOW IN  192.168.1.0/24   # nc test
+sudo ufw delete 1
+Deleting:
+ allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+Proceed with operation (y|n)? y
+```
+
+Then I also stopped the safety-net timer. Result, checked from the Acer: `ssh: connect to host 192.168.1.8 port 22: Connection timed out`. Open sessions kept working (established connections), new ones were dropped. See the troubleshooting log.
+
+### Lesson 6: Port forwarding and reverse proxies
+
+Goal: understand the three ways traffic gets passed along to a program that isn't directly reachable: router port forwarding (and why CGNAT rules it out), SSH tunnels (hands-on, safe), and reverse proxies (the Nginx setup for Phase 3 and 5).
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Port forwarding (router) | A router rule: "traffic arriving on my public address, port X, goes to this LAN device, port Y". Technically DNAT (Destination NAT): the router rewrites the destination address. |
+| UPnP / NAT-PMP | Protocols that let programs on the LAN open port forwards on the router by themselves (game consoles, torrent apps). Convenient, but any program can use it, including malware. |
+| Tunnel | A connection carried inside another connection. With SSH, other traffic rides inside the encrypted SSH connection. |
+| SSH local forward (`-L`) | "Open a port on my machine (the Acer). Whatever connects to it, carry it through SSH and deliver it to an address seen from the server (the Dell)." |
+| SSH remote forward (`-R`) | The reverse: "open a port on the server, deliver connections back to my side". How a machine behind CGNAT can be reached through a public server (doubt #24). |
+| SSH dynamic forward (`-D`) | A SOCKS proxy on my machine: programs that use it browse as if they were on the server. |
+| Proxy (forward proxy) | Sits in front of clients and talks to servers on their behalf. Office web proxies, VPN-like browsing. |
+| Reverse proxy | Sits in front of servers and takes requests on their behalf. Clients only ever talk to the proxy. Nginx, Caddy, Traefik, Cloudflare. |
+| Upstream / backend | The program behind the reverse proxy, e.g. Node.js on `127.0.0.1:3000` |
+| Virtual host | One web server, many sites. It picks the site from the `Host` header (HTTP) or the SNI name (HTTPS) the client sends. |
+| TLS termination | The reverse proxy handles HTTPS (certificates, encryption). The app behind it speaks plain HTTP on localhost. |
+| `X-Forwarded-For` | A header the proxy adds with the real client's IP, because the app only ever sees the proxy's address |
+
+Forward proxy vs reverse proxy:
+
+| | Forward proxy | Reverse proxy |
+|---|---|---|
+| Works for | The clients | The servers |
+| Who configures it | The client (browser proxy settings) | The site owner. Clients don't know it's there. |
+| Hides | Who the client is | What runs behind it (ports, apps, machines) |
+| Example | Office proxy, SSH `-D` | Nginx in front of my Node.js API |
+
+#### Part 1: Router port forwarding, and why it's out
+
+```text
+What port forwarding would do:
+
+Internet  ──>  router's public IPv4 : 2222   ──DNAT──>   Dell 192.168.1.8 : 22
+              (the router rewrites the destination, the Dell answers through the router)
+
+What my home actually has (CGNAT):
+
+Internet  ──>  Airtel's shared public IPv4  ──>  Airtel CGNAT (not mine)  ──>  my router 100.6.x.x  ──>  Dell
+                                                    ^ no forward here = the knock never reaches my router
+```
+
+- A router forward only works if the internet can reach the router. Under CGNAT it can't: the first NAT is Airtel's, and I have no control over it. So router port forwarding is ruled out for IPv4, whatever I set on the router.
+- That's fine. An open port to the internet is a target for every scanner. The ways in that work for me all connect outward from the Dell (doubt #24).
+- IPv6 has no NAT. There, the equivalent is a "pinhole" in the router's IPv6 firewall. Not needed: UFW on the Dell blocks inbound IPv6 anyway (Lesson 5).
+
+Read-only look at the router (`http://192.168.1.1`), changing nothing:
+- Find the "Port Forwarding" / "Virtual Server" / "NAT" page. It should be empty.
+- Find UPnP. On = any program on my Wi-Fi may open forwards. Under CGNAT those forwards lead nowhere for IPv4, so it's mostly harmless here, but switching it off is the safer default if nothing at home needs it (some games and consoles do).
+- Note in the notes only "empty / on / off", no addresses.
+
+#### Part 2: SSH tunnels (hands-on)
+
+The idea: reach a program on the Dell that listens on `127.0.0.1` only (an inside door), from the Acer, without opening any port in the firewall. The traffic enters through port 22, inside SSH, and sshd delivers it on the Dell's loopback.
+
+```text
+Acer browser ──> localhost:8080 ──(inside the SSH connection, port 22)──> sshd on the Dell ──> 127.0.0.1:8080 (python web server)
+```
+
+1. A tiny website on the Dell, inside door only:
+
+```bash
+python3 --version                                   # installed with Ubuntu Server
+mkdir -p ~/www
+echo "<h1>Hello from the Dell</h1>" > ~/www/index.html
+cd ~/www
+python3 -m http.server 8080 --bind 127.0.0.1        # leave it running. Ctrl + C stops it.
+```
+
+- `python3 -m http.server`: Python's built-in test web server. It serves the files of the folder it starts in, so it starts in `~/www`, which holds nothing private.
+- `--bind 127.0.0.1` = listen on the inside door only. Without it, it would bind to every address.
+- A development tool only: never as a real server.
+
+2. Check the door, Dell, a second `ssh dell` window:
+
+```bash
+sudo ss -tlnp | grep 8080          # LISTEN 127.0.0.1:8080 ... python3
+curl -s http://127.0.0.1:8080      # <h1>Hello from the Dell</h1>
+```
+
+3. From the Acer without a tunnel: blocked twice.
+
+```bash
+curl -v --connect-timeout 5 http://192.168.1.8:8080      # Connection timed out
+```
+
+- Layer 1: UFW drops it (timed out). Layer 2: even with no firewall, nothing listens on `192.168.1.8:8080`, so it would be refused.
+
+4. The tunnel, Acer, a new Git Bash window:
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 dell                 # no output, no prompt: the tunnel is open. Ctrl + C closes it.
+```
+
+- `-L 8080:127.0.0.1:8080` = `-L <Acer port>:<address as seen from the Dell>:<Dell port>`. `127.0.0.1` here means the Dell's own loopback, because the Dell resolves it.
+- `-N` = don't open a shell, just carry the tunnel.
+- Port 8080 was free on the Acer (checked Dec 18). If it says `bind: Address already in use`, pick another Acer port: `-L 18080:127.0.0.1:8080`, then use `localhost:18080`.
+
+5. Use it, Acer, another Git Bash window, or a browser:
+
+```bash
+curl -i http://localhost:8080      # HTTP/1.0 200 OK ... Server: SimpleHTTP/0.6 Python/3.x ... <h1>Hello from the Dell</h1>
+```
+
+Browser on the Acer: `http://localhost:8080`. The Dell's page, through a port the firewall never opened.
+
+6. Who does the Dell think asked? The python window shows one line per request:
+
+```text
+127.0.0.1 - - [18/Dec/2026 20:10:05] "GET / HTTP/1.1" 200 -
+```
+
+- The client address is `127.0.0.1`, not the Acer's `192.168.1.12`. From the web server's point of view, the request came from sshd on the same machine.
+- A reverse proxy has the same effect (Part 3): the app only sees the proxy. Hence `X-Forwarded-For`, and Express's `app.set('trust proxy', 1)` so `req.ip` shows the real client.
+
+7. Clean up: `Ctrl + C` in the tunnel window and in the python window.
+
+Optional: see a raw HTTP request (the `Host` header that virtual hosts depend on).
+
+```bash
+nc -l 127.0.0.1 8081                               # Dell
+ssh -N -L 8081:127.0.0.1:8081 dell                 # Acer, window 2
+curl -s http://localhost:8081/hello -H "X-Test: 1" # Acer, window 3 (it waits: nc never answers. Ctrl + C)
+```
+
+nc on the Dell prints exactly what curl sent:
+
+```text
+GET /hello HTTP/1.1
+Host: localhost:8081
+User-Agent: curl/8.x
+Accept: */*
+X-Test: 1
+```
+
+- `Host:` = the name the client typed. A reverse proxy reads it to pick the site: `api.example.com` → the API, `example.com` → the frontend, all on one IP and one port.
+- One `ssh` can carry several tunnels: `ssh -N -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 dell`.
+
+A permanent shortcut for a tunnel, in the Acer's `~/.ssh/config`:
+
+```text
+Host dell-web
+    HostName 192.168.1.8
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+    LocalForward 8080 127.0.0.1:8080
+```
+
+Then `ssh -N dell-web` opens the tunnel.
+
+Uses later:
+- Phase 3: open the PostgreSQL or MongoDB GUI on the Acer against the database on the Dell, while the database listens on `127.0.0.1` only: `ssh -N -L 5432:127.0.0.1:5432 dell`.
+- Admin dashboards (Grafana, Docker UIs) without opening their ports.
+- The catch: anyone who can SSH in can reach every inside door. One more reason keys-only SSH matters. sshd can switch tunnels off per user (`AllowTcpForwarding no`), for example for the `deploy` account later.
+
+#### Part 3: Reverse proxies (concept, built in Phase 3)
+
+```text
+                  Wi-Fi or internet
+                         |
+                 [ Nginx :80 / :443 ]        the one public door (UFW allows 80, 443)
+                  /        |        \
+   Host: example.com   Host: api.example.com   /static/...
+        |                  |                      |
+ React build files   Node.js 127.0.0.1:3000   files on disk
+                           |
+                  MongoDB 127.0.0.1:27017     inside door only
+```
+
+What a reverse proxy does for my apps:
+
+| Job | What it means |
+|---|---|
+| One public door | Only 80 and 443 open in the firewall. Apps stay on `127.0.0.1`. |
+| Routing | By name (`Host` header / SNI) or by path (`/api/` → Node, `/` → React) |
+| TLS termination | HTTPS certificates live in one place (Let's Encrypt, Phase 5). Apps speak plain HTTP on localhost. |
+| Static files | Serves the React build directly, faster than Node |
+| Hides the backend | Visitors never see port 3000 or which framework runs it |
+| Load balancing | Several copies of the API behind one name |
+| Protection | Rate limits, request size limits, timeouts, before anything reaches my code |
+
+A preview of the Nginx config I'll write in Phase 3 (read only, nothing to install yet):
+
+```nginx
+server {
+    listen 80;
+    server_name api.dell.home;                     # the virtual host: matched against the Host header
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;          # the upstream: my Node.js API on the inside door
+        proxy_set_header Host $host;               # pass on the name the client asked for
+        proxy_set_header X-Real-IP $remote_addr;   # the client's real IP
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme; # http or https, so the app builds correct links
+    }
+}
+```
+
+Reverse proxies in the wild (Dell or Acer):
+
+```bash
+curl -sI https://github.com | grep -iE "^(server|via|x-served-by)"
+curl -sI https://www.cloudflare.com | grep -iE "^(server|cf-ray)"
+```
+
+- `server:` names the proxy or web server in front, not the app behind it. `cf-ray` = the request went through Cloudflare's reverse proxy.
+- Cloudflare Tunnel (the CGNAT-friendly way to publish a site, Phase 5) is a reverse proxy at Cloudflare's edge, reached by a connection the Dell opens outward. Port forwarding turned inside out.
+
+#### My Lesson 6 results (Dec 19)
+
+Part 1: no UPnP setting found on the router's pages. Common on ISP-supplied routers: it's either missing, always on, or under a page like Advanced / NAT / Application. Under CGNAT it can't open anything to the internet over IPv4 anyway. A discovery probe from the Acer (SSDP, the protocol UPnP devices answer on, UDP 1900) hung in Kiro's shell, so it's still unknown whether the router speaks UPnP. Not worth chasing.
+
+Part 2:
+
+```text
+D (Acer, no tunnel):  curl -v --connect-timeout 5 http://192.168.1.8:8080
+                      * Connection timed out after 5011 milliseconds         <- UFW dropped it
+A (Dell, python):     Serving HTTP on 127.0.0.1 port 8080 (http://127.0.0.1:8080/) ...
+                      127.0.0.1 - - [19/Dec/2026 19:05:20] "GET / HTTP/1.1" 200 -
+C (Acer, tunnel):     ssh -N -L 8080:127.0.0.1:8080 dell   -> typed "hello", then the prompt came back = tunnel closed
+```
+
+- The `hello` typed in windows A and C went nowhere. `python3 -m http.server` and `ssh -N` don't read the keyboard. The terminal only echoes what I type. (Unlike `nc`, which sends every line.)
+- One request reached python, from `127.0.0.1`. It could have been window B's `curl` on the Dell or a request through the tunnel: the server can't tell them apart. That's the point of Part 2 (and of `X-Forwarded-For` behind a reverse proxy).
+- Prove it was the tunnel: mark the request. With the tunnel open in C (don't type there), in D: `curl -i http://localhost:8080/index.html`. python logs `"GET /index.html HTTP/1.1" 200 -`, still from `127.0.0.1`. The earlier request was `GET /`, so the path tells them apart. (First plan was `?from=acer`, but quotes and `?` caused paste trouble, see the troubleshooting log.)
+
+Through the tunnel (Dec 19, 19:22):
+
+```text
+D (Acer):  curl -i http://localhost:8080/index.html
+HTTP/1.0 200 OK
+Server: SimpleHTTP/0.6 Python/3.14.4
+Date: Sat, 19 Dec 2026 19:22:07 GMT
+Content-type: text/html
+Content-Length: 29
+Last-Modified: Sat, 19 Dec 2026 19:04:25 GMT
+
+<h1>Hello from the Dell</h1>
+```
+
+- Same port 8080: straight to `192.168.1.8:8080` = timed out (firewall), via `localhost:8080` + the tunnel = the page. No firewall rule was opened. The request travelled inside port 22.
+- `HTTP/1.0`: python's test server speaks the old version (one request per connection). Nginx and Node speak HTTP/1.1 and HTTP/2.
+- `Server: SimpleHTTP/0.6 Python/3.14.4` announces the exact software and version, which helps attackers look up known bugs. A reverse proxy hides that (`server_tokens off;` in Nginx).
+- `Content-Length: 29` = the file's size: 28 characters + the newline `echo` added. `Last-Modified` = when `echo` wrote the file (19:04:25). `Date` is always GMT (UTC).
+
+Part 3, reverse proxies in the wild:
+
+```text
+curl -sI https://github.com          ->  Server: github.com
+curl -sI https://www.cloudflare.com  ->  Server: cloudflare
+                                         CF-RAY: <request id>-DEL
+```
+
+- `Server: github.com`: GitHub's own edge answers and says nothing about what runs behind it (no `via`, no `x-served-by`). Hiding the backend, as a reverse proxy should.
+- `CF-RAY`: Cloudflare's ID for this one request (support quotes it on error pages). The suffix is the airport code of the Cloudflare data centre that served it: `DEL` = Delhi, the nearest edge. The same reverse proxy runs in hundreds of cities, and each visitor reaches the closest.
+
+### Lesson 7: Tailscale (reach the Dell from outside home)
+
+Goal: `ssh` to the Dell from anywhere (office, phone hotspot) without opening any port to the internet. CGNAT rules out port forwarding (Lesson 4), so both machines connect outward to Tailscale, and Tailscale links them.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| VPN | Virtual Private Network: an encrypted network laid over another network (the internet) |
+| Hub-and-spoke VPN | Classic setup: every device connects to one central VPN server, and all traffic passes through it |
+| Mesh VPN | Every device connects directly to every other. No central server in the traffic path. Tailscale and ZeroTier work this way. |
+| WireGuard | The modern, small, fast VPN protocol Tailscale is built on. Runs over UDP. Each device has a key pair, much like SSH keys. |
+| Tailnet | My private Tailscale network: every device signed in with my account |
+| Coordination server (control plane) | Tailscale's servers: they log devices in, hand out addresses and public keys, and tell each device how to find the others. They never see the traffic itself. |
+| Data plane | The actual encrypted traffic, device to device |
+| NAT traversal (hole punching) | Both devices send UDP packets toward each other at the same moment. Each NAT sees an outgoing packet and lets the other side's reply in. Works through most NATs, CGNAT often included. |
+| DERP relay | Tailscale's relay servers. When a direct path can't be found, traffic bounces through the nearest one, still end-to-end encrypted. Works over HTTPS (TCP 443), so it gets through strict networks. |
+| Tailscale IP | Each device gets a fixed address in `100.64.0.0/10` (the shared CGNAT range, reused because ordinary networks don't use it), plus an IPv6 one in `fd7a:115c:a1e0::/48` |
+| `tailscale0` | The virtual network interface Tailscale creates on Linux |
+| MagicDNS | Devices reachable by name inside the tailnet: `ssh atrocity@atrocity-old-dell` |
+| Key expiry | Device logins expire after 180 days by default. The device then drops off the tailnet until someone logs it in again. |
+| ACLs (access controls) | Tailnet-wide rules for which device may reach which. Default: all my devices can reach each other. |
+
+How it fits my setup:
+
+```text
+  Acer at the office                                  Dell at home (behind Airtel CGNAT)
+  tailscaled  ──outbound──>  Tailscale coordination  <──outbound──  tailscaled
+       \                     (keys, addresses only)                    /
+        \______________ WireGuard, UDP, end-to-end encrypted ________/
+                  direct if hole punching works, otherwise via a DERP relay
+  ssh atrocity@<dell-tailscale-ip>  ──>  tailscale0 on the Dell  ──>  sshd (still asks for my key)
+```
+
+- Nothing on the router changes, and UFW still blocks everything from the internet. The Dell only makes outgoing connections.
+- Two layers of keys: WireGuard decides which devices may join the tailnet, my SSH key decides who may log in.
+- Trust: the account logs in through Google, Microsoft or GitHub. Tailscale's servers know my device names, Tailscale IPs and public IPs, but can't read the traffic. Free on the Personal plan.
+- Work devices: check company policy before installing VPN software on a work laptop, or connecting from the office network (doubt #17).
+
+Tailscale SSH vs my own SSH: Tailscale can replace sshd's login with its own (`tailscale up --ssh`, logins approved by the Tailscale account). Not using it: my keys-only OpenSSH from Lesson 2 keeps working the same at home and away, and doesn't depend on Tailscale's login.
+
+#### Part 1: Account and the Acer
+
+1. Acer browser: `https://tailscale.com/download` → Windows → install. Or from the Acer: `winget install tailscale.tailscale` (in PowerShell).
+2. The Tailscale icon in the taskbar tray → Log in → pick Google / Microsoft / GitHub. This account owns the tailnet.
+3. Check in Git Bash:
+
+```bash
+tailscale status          # one line: the Acer, with its 100.x.y.z address
+tailscale ip -4           # the Acer's Tailscale IPv4
+```
+
+If `tailscale: command not found`: `"/c/Program Files/Tailscale/tailscale.exe" status`, or open a new Git Bash window (the installer updates `PATH`, which only new windows see).
+
+#### Part 2: The Dell
+
+Read the install script before running it. `curl ... | sh` runs whatever the server sends, unseen. Downloading first means I can look.
+
+```bash
+curl -fsSL https://tailscale.com/install.sh -o ~/tailscale-install.sh
+less ~/tailscale-install.sh                 # q to quit. Look for: the OS detection, "apt-get install tailscale", the pkgs.tailscale.com repo
+sh ~/tailscale-install.sh                   # asks for the sudo password when it needs root
+rm ~/tailscale-install.sh
+```
+
+- What it does on Ubuntu: detects the version (`resolute`), adds Tailscale's signing key in `/usr/share/keyrings/` and the repo in `/etc/apt/sources.list.d/tailscale.list`, then `apt-get install tailscale`. Updates come with `apt upgrade` from then on.
+- Check:
+
+```bash
+apt policy tailscale                        # installed version, from pkgs.tailscale.com
+cat /etc/apt/sources.list.d/tailscale.list
+systemctl status tailscaled                 # active (running), enabled
+```
+
+Log the Dell in:
+
+```bash
+sudo tailscale up
+```
+
+- It prints `To authenticate, visit: https://login.tailscale.com/a/<code>`. Select the link in the SSH window on the Acer, copy, open in the Acer's browser, approve with the same account. Copy-paste from the Dell is one of the perks of SSH.
+- The command finishes by itself once approved.
+
+```bash
+tailscale status                            # both devices: the Dell and the Acer
+tailscale ip -4                             # the Dell's Tailscale IPv4, 100.x.y.z
+ip addr show tailscale0                     # the new interface
+sudo ss -tulpn | grep tailscaled            # tailscaled's own UDP port, 41641 by default
+```
+
+`tailscale status` columns: Tailscale IP, device name, account, OS, and state (`-` = idle, `active; direct <ip:port>` = talking directly, `active; relay "del"` = via a DERP relay).
+
+#### Part 3: Firewall and SSH over the tailnet
+
+UFW still drops everything that isn't SSH from `192.168.1.0/24`. Packets over Tailscale arrive on `tailscale0` from a `100.x` address, so they're dropped too. Tailscale doesn't add allow rules for UFW by itself ([tailscale issue #9084](https://github.com/tailscale/tailscale/issues/9084)). One rule, SSH only:
+
+```bash
+sudo ufw allow in on tailscale0 to any port 22 proto tcp comment 'SSH over Tailscale'
+sudo ufw status numbered
+```
+
+```text
+[ 1] 22/tcp              ALLOW IN    192.168.1.0/24     # SSH from home LAN
+[ 2] 22/tcp on tailscale0 ALLOW IN    Anywhere           # SSH over Tailscale
+[ 3] 22/tcp (v6) on tailscale0 ALLOW IN Anywhere (v6)   # SSH over Tailscale
+```
+
+- `in on tailscale0` = only packets arriving through Tailscale. The Wi-Fi and the public IPv6 stay closed.
+- Adding a rule can't lock me out. The LAN rule stays.
+- Optional: `sudo ufw allow 41641/udp comment 'Tailscale direct'` helps direct connections from some networks. Usually not needed: hole punching works through the stateful firewall because the Dell sends first.
+
+From the Acer (still at home):
+
+```bash
+tailscale ping atrocity-old-dell            # "pong from atrocity-old-dell (100.x.y.z) via 192.168.1.8:41641 in 5ms" = direct over the LAN
+ssh atrocity@<dell-tailscale-ip>            # first time: fingerprint question again. Must be SHA256:uKb8...rXWE
+```
+
+Then a shortcut in the Acer's `~/.ssh/config` (Git Bash: `nano ~/.ssh/config`), next to `Host dell`:
+
+```text
+Host dell-ts
+    HostName <dell-tailscale-ip>
+    User atrocity
+    IdentityFile ~/.ssh/id_ed25519_dell
+    IdentitiesOnly yes
+```
+
+- `ssh dell` = over the home Wi-Fi, `ssh dell-ts` = over Tailscale, works anywhere.
+- The MagicDNS name (`atrocity-old-dell`) works as `HostName` too. The IP keeps working even if MagicDNS is switched off.
+- The fingerprint question appears once per new name or address, because `known_hosts` stores keys by address. Same Dell, same `uKb8...rXWE`.
+
+#### Part 4: The real test, away from home
+
+1. Phone: switch on its mobile hotspot. Acer: disconnect from the home Wi-Fi, join the hotspot.
+2. Acer, Git Bash:
+
+```bash
+ssh -o ConnectTimeout=8 dell     # times out: 192.168.1.8 doesn't exist on the phone's network
+tailscale ping atrocity-old-dell # "via DERP(del)" (relay) or "via <public ip:port>" (direct, hole punched)
+ssh dell-ts                      # logged in, from outside home
+```
+
+3. On the Dell (in that session): `echo $SSH_CONNECTION` → starts with the Acer's `100.x` Tailscale address, not `192.168.1.12`.
+4. Back on the home Wi-Fi afterwards.
+
+`tailscale netcheck` on either machine reports the NAT type, IPv4/IPv6 support and the nearest DERP relay with its latency. `MappingVariesByDestIP: true` = a harder NAT for hole punching, so relays are more likely.
+
+#### Part 5: Server hygiene
+
+1. Key expiry off for the Dell: `https://login.tailscale.com/admin/machines` → the Dell's `...` menu → Disable key expiry. Otherwise, after 180 days the Dell drops off the tailnet, and logging it back in needs someone at home. Leave expiry on for laptops (the Acer), which are easier to lose.
+2. Survives a reboot:
+
+```bash
+systemctl is-enabled tailscaled             # enabled
+sudo reboot
+```
+
+Acer, ~30 s later: `ssh dell-ts`. Then `tailscale status` on the Dell.
+
+3. Keep it simple for now: no exit node, no subnet router, no Tailscale SSH, default ACLs (my devices only). Each can be added later on purpose.
+
+Undo: `sudo tailscale down` (disconnect), `sudo tailscale logout` (leave the tailnet), `sudo apt purge tailscale` and `sudo rm /etc/apt/sources.list.d/tailscale.list` (uninstall), `sudo ufw delete` the tailscale0 rules, remove the device in the admin console.
+
+Privacy for the notes: the tailnet name (`<something>.ts.net`), the account e-mail and login links stay out of the repo. Tailscale IPs only work inside my tailnet, but write them as `<dell-tailscale-ip>` anyway. See doubt #25.
+
+#### My Lesson 7 results (Dec 19)
+
+Parts 1–2: Tailscale 1.106.6 on both machines, same account. Admin console → Machines: `acer-alg` (Windows 11 26H2) and `atrocity-old-dell` (Linux 7.0.0-48-generic), both `Connected`.
+
+Part 3, firewall (Dell):
+
+```text
+[ 1] 22/tcp                     ALLOW IN    192.168.1.0/24             # SSH from home LAN
+[ 2] 22/tcp on tailscale0       ALLOW IN    Anywhere                   # SSH over Tailscale
+[ 3] 22/tcp (v6) on tailscale0  ALLOW IN    Anywhere (v6)              # SSH over Tailscale
+```
+
+- One command gave two rules: UFW adds the IPv6 copy itself (`IPV6=yes`).
+
+Wrong machine again: `tailscale ping atrocity-old-dell` on the Dell → `<dell-tailscale-ip> is local Tailscale IP` (the Dell pinging itself). `ssh atrocity@<dell-tailscale-ip>` on the Dell → `Could not resolve hostname \302\203100...`: the invisible pasted character (U+0083) again, glued to the address, so ssh read it as a host name. Both belong on the Acer.
+
+Checked from the Acer by Kiro (read-only, nothing saved to `known_hosts`, no login):
+
+```text
+tailscale status
+<acer-tailscale-ip>   acer-alg           <account>  windows  -
+<dell-tailscale-ip>   atrocity-old-dell  <account>  linux    -
+tailscale ping -c 3 <dell-tailscale-ip>
+pong from atrocity-old-dell (<dell-tailscale-ip>) via 192.168.1.8:41641 in 80ms
+ssh -v ... atrocity@<dell-tailscale-ip>
+debug1: Server host key: ssh-ed25519 SHA256:uKb8/UQSTd2MrIOTEaXcDDhXXkNH7Lnf4pD57z/rXWE
+debug1: Authentications that can continue: publickey
+```
+
+- `via 192.168.1.8:41641` = direct path: both machines are on the home Wi-Fi, so Tailscale found the LAN route, port 41641 = tailscaled's UDP port. No relay.
+- 80 ms for the first pong includes setting up the WireGuard session. Repeat pings over the LAN should be a few ms.
+- The `-` in the last column of `tailscale status` = idle (no traffic right then).
+- Same host key fingerprint as over the Wi-Fi (`uKb8...rXWE`), and sshd offers only `publickey`. The Lesson 5 rule for `tailscale0` works.
+
+First login from the Acer: `ssh atrocity@<dell-tailscale-ip>` → `Permission denied (publickey).`
+
+- Cause: no key the Dell knows was offered. `~/.ssh/config` only has `Host dell`, and its `IdentityFile` applies only when I type `dell`. For a bare IP, ssh tries the default names (`id_rsa`, `id_ecdsa`, `id_ed25519`...). `id_ed25519_dell` isn't one of them, and the old `id_ed25519` isn't in `authorized_keys`.
+- Check without connecting: `ssh -G <host>` prints the settings ssh would use, after reading the config. `ssh -G atrocity@<dell-tailscale-ip> | grep identityfile` → only default names. `ssh -G dell | grep identityfile` → `~/.ssh/id_ed25519_dell`.
+- No fingerprint question this time: `known_hosts` already had the address. `ssh-keygen -l -F <dell-tailscale-ip>` → `SHA256:uKb8...rXWE`, the right Dell.
+- Fix: `ssh -i ~/.ssh/id_ed25519_dell atrocity@<dell-tailscale-ip>` once, then the `Host dell-ts` block so `ssh dell-ts` picks the key by itself.
+- Good sign: the firewall and the server did exactly their job. A wrong key gets refused over Tailscale too.
+
+`ssh dell-ts` → `Could not resolve hostname dell-ts: Name or service not known`:
+
+- Cause: the `Host dell-ts` block had never been saved. The Acer's `~/.ssh/config` (last changed Dec 8) only had `Host dell`. With no matching block, ssh treats the name as a real host name and asks DNS, which has never heard of it.
+- The clue in the message: "resolve hostname" = ssh is looking up a name. A config block would have replaced the name with its `HostName` first.
+- Check without connecting: `ssh -G dell-ts | grep hostname` → `hostname dell-ts` (no block) vs `hostname <dell-tailscale-ip>` (block found).
+- Fix (Kiro, Dec 19, with a backup in `~/.ssh/config.bak`): appended the block. `ssh -G dell-ts` now shows the Tailscale IP, `atrocity` and `id_ed25519_dell`.
+- In nano, the block only lands in the file after `Ctrl + O`, `Enter`. `Ctrl + X` alone asks to save, and `N` throws it away. Check afterwards with `cat ~/.ssh/config`.
+
+Part 3 done (Dec 23): `ssh dell-ts` logs straight in.
+
+Part 4, away from home (Acer on the phone's hotspot, Dec 22 19:51 UTC):
+
+```text
+ssh -o ConnectTimeout=8 dell
+ssh: connect to host 192.168.1.8 port 22: Connection timed out
+tailscale ping atrocity-old-dell
+pong from atrocity-old-dell (<dell-tailscale-ip>) via [<dell-public-ipv6>]:41641 in 117ms
+ssh dell-ts
+Welcome to Ubuntu 26.04.1 LTS ...
+Last login: ... from <acer-tailscale-ip>
+```
+
+- `ssh dell` timed out: `192.168.1.8` is a private address of the home Wi-Fi. On the phone's network nobody has it, so the packets went nowhere. Timed out (no answer), not refused.
+- `via [<dell-public-ipv6>]:41641` = a direct connection, no DERP relay. The phone's mobile network has IPv6, and the Dell has its own public IPv6 address (Lesson 4). CGNAT only affects IPv4, so Tailscale took the IPv6 path straight to the Dell's tailscaled port.
+- Why UFW let it in without a rule for 41641: hole punching. Both sides sent UDP to each other at the same moment. The Dell's outgoing packet created a connection-tracking entry, so the Acer's packets counted as replies. Stateful firewalls on both ends (UFW, the router's IPv6 firewall, the phone network) allow replies. Unsolicited traffic is still dropped.
+- 117 ms = mobile network latency. The traffic is still WireGuard-encrypted end to end. The IPv6 address is only the road it travels on.
+- The full IPv6 address in the output is built from the Wi-Fi MAC (EUI-64, Lesson 4), so it stays out of these notes.
+
+Part 5 (Dec 23): key expiry disabled in the admin console, for both machines.
+
+- Dell: right. It sits at home unattended, and an expired login would cut it off until someone logs it in again from home.
+- Acer: a trade-off. With expiry on, a lost laptop drops off the tailnet by itself within 180 days, and re-login every 180 days is one browser click at the Acer. With it off, a lost laptop stays in the tailnet until I remove it in the admin console. My choice for now: off, with "remove the device" in the lost-laptop steps ([acer-security.md](acer-security.md), Fix 4). To switch it back: admin console → `acer-alg` → `...` → Enable key expiry.
+- Reboot test: `sudo reboot` on the Dell, then `ssh dell-ts` from the Acer about 30 s later. tailscaled is `enabled`, so it reconnects by itself at boot.
+
+### Phase 2 to-do list
+
+Things already found that we'll handle here:
+
+- [x] SSH server (installed since day one) and first login from the Acer: `ssh atrocity@192.168.1.11`
+- [x] Give the Dell a fixed IP: `192.168.1.8` reserved for its Wi-Fi MAC in the router's Static DHCP page (Dec 8). It had moved twice (`.8` → `.11` → `.8`), and each move broke `ssh dell`.
+- [x] Stop the laptop sleeping when the lid closes: `/etc/systemd/logind.conf.d/10-server-lid.conf` sets all three lid actions to `ignore` (Dec 10).
 - [x] Fix the boot delay from the unplugged Ethernet port (netplan `optional: true`). Done early: boot ~2 min → ~4 s.
 - [ ] The Wi-Fi password is saved in plain text in `/etc/netplan/*.yaml`. Never copy that file into this public repo, a chat or a screenshot. Show it with `sudo grep -v password` instead.
 - [x] Ethernet `enp2s0` removed from netplan, and dracut's catch-all `zzzz-dracut-default.network` masked (fix for the apt wait-online timeout). So a plugged-in cable gets no IP until I add `enp2s0` back to netplan with `dhcp4: true`. Leave out `optional: true` if Ethernet becomes the main connection. With `optional: true` and no cable, the apt timeout comes back.
@@ -2484,6 +4583,31 @@ Undo, if needed: `sudo cp /etc/netplan/00-installer-config.yaml.bak /etc/netplan
 
 ## Phase 3: Backend infrastructure
 
+Goal: make the Dell a place where a Node.js backend really runs. Code arrives with Git, Node.js runs it, Nginx stands in front, PostgreSQL / MongoDB / Redis store data, and a process manager keeps it alive. Started Dec 23.
+
+### Phase 3 plan
+
+| Lesson | Topic | What I end up with |
+|---|---|---|
+| 1 | Git on the server | A deploy routine (`git pull`), rollback with tags, secrets kept out of Git |
+| 2 | Node.js | A small API in `/srv/projects`, running on `127.0.0.1:3000`, reached through an SSH tunnel |
+| 3 | Nginx | The API behind a reverse proxy on port 80 (plain HTTP, home network and Tailscale only) |
+| 4 | PostgreSQL | A database and a user for the API, listening on `127.0.0.1` only |
+| 5 | MongoDB | Installed with its RAM capped, same loopback-only rule |
+| 6 | Redis | A cache / session store with a password, loopback only |
+| 7 | PM2 | A process manager for the API, compared with the systemd unit from Phase 1 |
+
+Rules for every lesson in this phase (they come from Phases 1 and 2):
+
+- Install, then look. After each install run `sudo ss -tlnp`. A database must show `127.0.0.1:<port>`, never `0.0.0.0` or `*`.
+- UFW stays on default-deny. A port is opened for one test and closed again, or never opened because Nginx or an SSH tunnel does the job.
+- One user and one database per app. The app never connects as the database admin.
+- Secrets (passwords, tokens) live in a `.env` file on the machine that uses them. Never in Git, never in these notes.
+- Back up a config before editing it: `sudo cp file file.bak`.
+- Not yet: HTTPS and a real domain (Phase 5), containers (Phase 4), CI/CD (Phase 6). Everything runs natively on Ubuntu first, so Phase 4 shows what Docker changes.
+
+RAM check (budget table in "What this hardware can handle"): Node.js + Nginx + PostgreSQL + Redis + MongoDB add up to roughly 0.8 to 2.5 GB, on top of Ubuntu's 0.6 GB, out of the Dell's 8 GB. MongoDB is the one that needs a cap.
+
 ### Git basics: pushing this notebook to GitHub
 
 Repo: https://github.com/Arsh-Coding/Linux--bltn-help
@@ -2523,6 +4647,883 @@ One-time identity setup, if `git commit` says "Author identity unknown":
 git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 ```
+
+### Lesson 1: Git on the server
+
+Goal: know exactly how code gets from the Acer to the Dell, safely and repeatably. The rule for the server: I never write code on the Dell, I only pull what I pushed from the Acer. The practice runs entirely on the Dell with three folders playing three roles, so there is no GitHub account, no key and nothing real to break.
+
+```text
+Acer (write code)               GitHub (origin)                Dell (run code)
+  git push  ───────────────────>   repo   <───────────────────  git pull --ff-only
+                                                                 restart the service
+```
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Repository (repo) | A folder plus its full history, stored in a hidden `.git` folder. |
+| Bare repository | A repo with history only and no working files (`git init --bare`). It is what GitHub keeps: a place to push to and pull from, not a place to edit. |
+| Clone | A full copy of a repo with its history. It remembers where it came from as `origin`. |
+| Remote / `origin` | The nickname Git stores for the repo URL (or path) a clone came from. |
+| Fast-forward | A pull where my branch only has to move forward to newer commits. No merge, no new commit. |
+| `git pull --ff-only` | A pull that does fast-forwards and nothing else. If the server's branch has commits GitHub doesn't, it stops with an error instead of creating a surprise merge commit. |
+| Tag | A fixed name for one commit (`v1`). A branch moves with every commit, a tag stays. Tags mark "the version that was running". |
+| Detached HEAD | Having a tag or commit checked out instead of a branch. Fine for running an old version. New commits made here belong to no branch. |
+| `.gitignore` | A list of file patterns Git won't track (`node_modules/`, `.env`). It does not un-track a file that was already committed. |
+| Deploy key | An SSH key pair for one repo. The public half goes into that repo's GitHub settings, the private half stays on the Dell. Read-only by default, so a stolen key can't change my code. Part 6. |
+
+Git reads settings from three files. The most specific one wins:
+
+| Level | File | Used for |
+|---|---|---|
+| system | `/etc/gitconfig` | Every user on the machine (rarely used) |
+| global | `~/.gitconfig` | Everything I do as this user (`git config --global ...`) |
+| local | `<repo>/.git/config` | One repo only (`git config ...` with no flag, inside the repo) |
+
+#### Part 0: Dell updates before Phase 3
+
+Every Phase 3 lesson installs packages, so start from an up-to-date system. The list was 39 updates (6 security) on Dec 23. The steps follow Phase 1's apt lessons.
+
+```bash
+sudo apt update                       # refresh the package lists
+apt list --upgradable                 # read what will change (| less if it's long)
+sudo apt upgrade                      # asks Y/n, read the summary first
+cat /var/run/reboot-required.pkgs     # "No such file" = no reboot needed. A list of packages = reboot
+```
+
+- `apt list --upgradable` only knows about updates after `apt update` has run, so the order matters.
+- `/var/run/reboot-required` and `.pkgs` appear only when an update replaced something that is already running, such as the kernel. `uname -r` shows the old kernel until I reboot (Assignment 1).
+- While `apt upgrade` runs, a text screen may ask which services to restart (`needrestart`). The pre-selected defaults are fine: press `Tab` to reach `<Ok>`, then `Enter`. An open SSH session is not cut off.
+- If a reboot is needed: `sudo reboot`, wait ~30 s, then `ssh dell` (home Wi-Fi) or `ssh dell-ts` (anywhere).
+
+#### Part 1: Look first (read-only)
+
+```bash
+git --version
+which git
+git config --list --show-origin
+```
+
+- `which git` prints where the program is (`/usr/bin/git`). No output means it isn't installed: `sudo apt install git`.
+- `git config --list` prints every setting Git can see. `--show-origin` puts the file name in front of each line, so I can tell which of the three levels it came from.
+- A fresh Dell may print nothing for the third command. That means no settings exist yet, which is fine.
+
+#### Part 2: Practice setup (three folders on the Dell)
+
+Build a practice deployment: a bare repo (plays GitHub), a dev copy (plays the Acer), and a deployment copy (plays the real server).
+
+```bash
+mkdir -p ~/lab/git
+cd ~/lab/git
+git init --bare origin.git                    # the central repo, no working files
+git clone origin.git acer-copy                # the dev copy
+git clone origin.git server-copy              # the deployment copy
+ls -ld ~/lab/git/*                            # three folders
+```
+
+- `git init --bare`: creates only the `.git` internals, no working files. This is what GitHub has. You push to it and pull from it, never edit it directly.
+- `git clone <source> <name>`: copies the repo. `origin.git` is a local path here (not `https://`), which is fine for practice.
+- Each clone remembers its source as `origin`:
+
+```bash
+cd ~/lab/git/acer-copy
+git remote -v                                 # origin	/home/atrocity/lab/git/origin.git (fetch/push)
+```
+
+Create the first file in the "Acer" copy:
+
+```bash
+cd ~/lab/git/acer-copy
+echo "# Practice deployment" > README.md
+git add README.md
+git commit -m "Initial commit"
+git push                                      # uploads to origin.git
+```
+
+Pull it on the "server":
+
+```bash
+cd ~/lab/git/server-copy
+git pull
+ls                                            # README.md appeared
+cat README.md
+```
+
+- `git pull` = fetch commits from `origin` and merge them into the current branch. Here it's a fast-forward: `server-copy` has no commits, so it just moves forward to match `acer-copy`.
+- Both copies now have the same commit. Check with `git log --oneline | head -n 1` in each.
+
+#### Part 3: Deploy workflow (safe pull, tags for rollback)
+
+The workflow:
+
+```text
+acer-copy (dev)         origin.git          server-copy (deploy)
+  edit files               (bare)              only pull, never edit
+  git add, commit
+  git push       ───────>  holds history  <──── git pull --ff-only
+                                                 npm install (later)
+                                                 systemctl restart app
+```
+
+In `acer-copy`, create version 1:
+
+```bash
+cd ~/lab/git/acer-copy
+echo "v1 feature" >> README.md
+git add README.md
+git commit -m "Add v1 feature"
+git tag v1.0                                  # mark this commit
+git push
+git push --tags                               # tags don't push by default
+```
+
+Deploy on the "server":
+
+```bash
+cd ~/lab/git/server-copy
+git pull --ff-only                            # safe pull: fails if merge needed
+cat README.md                                 # v1 feature is there
+git tag                                       # v1.0 listed
+```
+
+- `git pull --ff-only`: only fast-forward (move forward), never merge. If `server-copy` has commits `origin.git` doesn't, it refuses with `fatal: Not possible to fast-forward, aborting.` That's the safety: a server should never have its own commits, only what was pushed from dev. Part 5 shows what happens when it does.
+- Tags mark versions: `v1.0` = "this is what was deployed and working". Rollback = check out that tag.
+
+Add v2 in `acer-copy`:
+
+```bash
+cd ~/lab/git/acer-copy
+echo "v2 improvement" >> README.md
+git add README.md
+git commit -m "Add v2 improvement"
+git tag v2.0
+git push
+git push --tags
+```
+
+Deploy v2:
+
+```bash
+cd ~/lab/git/server-copy
+git pull --ff-only
+cat README.md                                 # both v1 and v2 lines
+```
+
+#### Part 4: Roll back to a tag
+
+Something broke in v2. Go back to v1:
+
+```bash
+cd ~/lab/git/server-copy
+git tag                                       # v1.0 and v2.0 listed
+git switch --detach v1.0                      # check out the tag (detached HEAD)
+cat README.md                                 # only the v1 line, v2 is gone
+git log --oneline | head -n 3                 # HEAD is at the v1.0 commit
+```
+
+- Detached HEAD: not on a branch, on a commit or tag directly. Fine for running an old version. The warning `You are in 'detached HEAD' state` is expected.
+- In the real setup (Phase 3 Lesson 2+), this is where the app gets restarted from the rollback version.
+
+Back to the latest:
+
+```bash
+git switch main                               # or git checkout main
+cat README.md                                 # v2 is back
+```
+
+- Detached HEAD doesn't lose commits. The branch (`main`) still points at v2. We just looked at v1 for a moment.
+
+#### Part 5: Why the server should never have its own commits
+
+The lesson: a server that makes commits breaks `git pull --ff-only`. That's why deploy keys (Part 6) are read-only: they enforce "pull only, never push".
+
+Simulate an accidental commit on the server:
+
+```bash
+cd ~/lab/git/server-copy
+echo "oops, edited on the server" >> README.md
+git add README.md
+git commit -m "Accidental server commit"
+git log --oneline | head -n 3                 # the oops commit is at the top
+```
+
+Now in `acer-copy`, make another change:
+
+```bash
+cd ~/lab/git/acer-copy
+echo "v3 from dev" >> README.md
+git add README.md
+git commit -m "v3 feature"
+git push
+```
+
+Try to pull it on the server:
+
+```bash
+cd ~/lab/git/server-copy
+git pull --ff-only
+# fatal: Not possible to fast-forward, aborting.
+```
+
+What happened:
+
+```text
+origin.git:  v1 ─── v2 ─── v3 (from acer-copy)
+                     │
+server-copy: v1 ─── v2 ─── oops (server's own commit)
+```
+
+`server-copy` and `origin.git` have diverged. Git can't fast-forward: it would need a merge commit, and `--ff-only` refuses. The fix: throw the server's commit away.
+
+```bash
+git fetch                                     # download origin's commits without merging
+git reset --hard origin/main                  # move main to match origin, discarding the oops commit
+git log --oneline | head -n 3                 # oops is gone, v3 is there
+cat README.md                                 # v3 from dev
+```
+
+- `git reset --hard origin/main`: move the current branch to where `origin/main` is. `--hard` also throws away uncommitted changes in working files.
+- Destructive: the oops commit is gone. That's the point: servers should deploy what dev pushed, not keep their own changes.
+- In the real setup: the server never gets a chance to commit. It clones with a deploy key (read-only), and the deploy script only runs `git pull --ff-only` + `npm install` + restart. Code is written on the Acer, committed, pushed, then pulled on the Dell.
+
+#### Part 6: GitHub deploy keys (later, with the real API)
+
+A deploy key is an SSH key pair for one repo. The private key stays on the server, the public key goes into the repo's Settings → Deploy keys on GitHub. By default it's read-only: the server can `git pull`, but `git push` is refused.
+
+Steps for the real API (Lesson 2):
+
+1. On the Dell, make a key: `ssh-keygen -t ed25519 -f ~/.ssh/deploy_api -C "dell-deploy-api"` (no passphrase for unattended deploys).
+2. Add the public key to GitHub: repo Settings → Deploy keys → Add. Title: `dell`, Key: paste `~/.ssh/deploy_api.pub`, "Allow write access" unchecked.
+3. Tell Git to use it: in the clone folder's `.git/config`, change the remote URL from `https://` to `git@github.com:user/repo.git`, and add a `core.sshCommand` setting naming the key.
+
+Or use a `.ssh/config` block:
+
+```text
+Host github-deploy
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/deploy_api
+```
+
+Then clone with: `git clone github-deploy:user/repo.git`.
+
+The deploy script runs `git pull --ff-only` as usual. If someone tries to `git push` from the server, GitHub refuses: `ERROR: deploy key does not have push access`.
+
+Clean up the practice folders when done:
+
+```bash
+rm -rf ~/lab/git
+```
+
+### Lesson 2: Node.js (small Express API)
+
+Goal: a working API on the Dell at `127.0.0.1:3000`, reached from the Acer through an SSH tunnel. No UFW rule opened yet, Nginx in Lesson 3.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Node.js | A JavaScript runtime built on Chrome's V8 engine. Runs JavaScript outside the browser, on the server. |
+| npm | Node Package Manager: installs libraries (packages) from `npmjs.com`. Comes with Node.js. |
+| `package.json` | The project file: name, version, dependencies, scripts. Created by `npm init`. |
+| `package-lock.json` | Exact versions of every installed package and its dependencies. Auto-generated, commit it to Git. |
+| `node_modules/` | The folder npm installs packages into. Never commit it (too big, easy to recreate with `npm install`). |
+| Express | The most popular Node.js web framework. Minimal and flexible. |
+| Middleware | Functions that process requests before they reach the route handlers. Example: `express.json()` parses JSON bodies. |
+| Route | A path + HTTP method pair, like `GET /api/users`. The handler function runs when that route is hit. |
+| Listening address | `127.0.0.1` = only this machine (the inside door). `0.0.0.0` = every address, reachable from the network. Always use `127.0.0.1` until Nginx (Lesson 3) or a firewall rule is in place. |
+| Port | A number 0–65535. Well-known ports (0–1023) need root. Convention for Node dev: 3000, 3001, 8080. Production: behind Nginx on 80/443. |
+
+The two Node.js versions:
+
+| Version | On the Dell | On the Acer |
+|---|---|---|
+| Installed | v22.22.1 (from `apt`) | v24.21.0 (from `nodejs.org`) |
+| Why different | Ubuntu ships a stable but older Node. Fine for the server. | The Acer has the latest for development. |
+| Compatibility | JavaScript itself is backward-compatible. If the Acer code runs on Dell's Node, it's fine. Packages might need adjustment. |
+
+#### Part 0: Look first (Node.js and npm are already installed on the Dell since the Phase 3 updates)
+
+```bash
+node --version                    # v22.22.1
+npm --version                     # 9.2.0
+which node                        # /usr/bin/node
+which npm                         # /usr/bin/npm
+```
+
+- If `command not found`: `sudo apt install nodejs npm`.
+- npm's version often lags behind Node's. It's fine.
+
+#### Part 1: Create the project (on the Acer, in `acer-copy`)
+
+The setup from Lesson 1:
+
+```text
+Acer machine       GitHub              Dell
+  acer-copy  ──>  origin repo  <──  server-copy
+  (I edit here)   (I push here)      (only pulls)
+```
+
+For the practice, we're working entirely on the Dell in the `~/lab/git` folders from Lesson 1. The "Acer copy" is `~/lab/git/acer-copy`.
+
+```bash
+cd ~/lab/git/acer-copy
+npm init -y                               # create package.json with defaults
+ls                                        # package.json appeared
+cat package.json
+```
+
+- `npm init -y`: the `-y` answers "yes" to every question, using sensible defaults. Without `-y`, it asks for name, version, description, entry point, etc.
+- `package.json` is a JSON file. Human-readable, but strict about commas and quotes.
+
+Install Express:
+
+```bash
+npm install express
+ls                                        # node_modules/ and package-lock.json appeared
+cat package.json                          # "dependencies": { "express": "^4.21.0" }
+ls node_modules | wc -l                   # ~60 packages (Express plus everything it needs)
+```
+
+- `npm install <package>`: downloads the package and its dependencies into `node_modules/`, updates `package.json` and `package-lock.json`.
+- `^4.21.0`: the caret means "4.21.0 or any newer 4.x.y version". npm only updates within that range. Breaking changes wait for 5.0.0.
+- `node_modules/` is huge (10–100 MB for a small project). Never commit it. Add to `.gitignore`.
+
+Create `.gitignore`:
+
+```bash
+echo "node_modules/" > .gitignore
+echo ".env" >> .gitignore
+git add .gitignore
+git status                                # node_modules/ not listed (ignored)
+```
+
+#### Part 2: Write the API
+
+Create `app.js`:
+
+```bash
+nano app.js
+```
+
+```javascript
+const express = require('express');
+const app = express();
+const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
+
+// Middleware: parse JSON request bodies
+app.use(express.json());
+
+// Routes
+app.get('/', (req, res) => {
+  res.json({
+    message: 'Hello from the Dell API',
+    version: '1.0',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
+
+app.get('/api/info', (req, res) => {
+  res.json({
+    hostname: require('os').hostname(),
+    uptime: process.uptime(),
+    nodeVersion: process.version
+  });
+});
+
+// 404 handler (must be last)
+app.use((req, res) => {
+  res.status(404).json({ error: 'Not found', path: req.path });
+});
+
+// Start server
+app.listen(PORT, HOST, () => {
+  console.log(`API running on http://${HOST}:${PORT}`);
+  console.log(`Try: curl http://${HOST}:${PORT}`);
+});
+```
+
+- `require('express')`: loads the Express module from `node_modules/`.
+- `app.use()`: registers middleware or routes.
+- `app.get(path, handler)`: a route. Handler gets `(req, res)` for the request and response.
+- `res.json(data)`: sends JSON with the right `Content-Type` header.
+- `app.listen(port, host, callback)`: starts the HTTP server. The callback runs once it's listening.
+- `HOST` from an environment variable: later (Phase 5) this lets me switch to `0.0.0.0` for Nginx without editing code.
+
+#### Part 3: Test locally (on the "Acer", which is still the Dell here)
+
+```bash
+node app.js
+# API running on http://127.0.0.1:3000
+# (leave it running)
+```
+
+In a second SSH window (`ssh dell` from the Acer again):
+
+```bash
+curl http://127.0.0.1:3000
+# {"message":"Hello from the Dell API","version":"1.0","timestamp":"..."}
+
+curl http://127.0.0.1:3000/health
+# {"status":"ok"}
+
+curl http://127.0.0.1:3000/api/info
+# {"hostname":"atrocity-old-dell","uptime":123.456,"nodeVersion":"v22.22.1"}
+
+curl http://127.0.0.1:3000/nosuchroute
+# {"error":"Not found","path":"/nosuchroute"}
+```
+
+- If `Connection refused`: the first window exited (crashed, or you pressed `Ctrl + C`). Restart `node app.js`.
+- If `Connection timed out`: you're testing from the Acer, not from the Dell. The inside door (`127.0.0.1`) is unreachable from the network. That's the point. Test through the tunnel (Part 5).
+
+Stop the server: `Ctrl + C` in the first window.
+
+Check it's not listening anymore:
+
+```bash
+sudo ss -tlnp | grep 3000             # no output = nothing on port 3000
+curl http://127.0.0.1:3000            # Connection refused
+```
+
+#### Part 4: Commit and push (Git workflow from Lesson 1)
+
+```bash
+cd ~/lab/git/acer-copy
+git add -A                                    # stage everything (package.json, app.js, .gitignore, package-lock.json)
+git status                                    # node_modules/ not listed (ignored), .env not there yet
+git commit -m "Add Express API v1.0"
+git tag v1.0
+git push
+git push --tags
+```
+
+- `git add -A`: stages all changes (new, modified, deleted). Shortcut for "everything I just did".
+- `package-lock.json` goes into Git. It locks the exact versions, so `npm install` on the server installs the same ones.
+- `node_modules/` doesn't go into Git. The server recreates it with `npm install`.
+
+#### Part 5: Deploy on the "server" (pull and install)
+
+```bash
+cd ~/lab/git/server-copy
+git pull --ff-only
+ls                                            # app.js, package.json, package-lock.json, .gitignore
+cat package.json
+npm install                                   # reads package-lock.json and installs exact versions
+ls node_modules | wc -l                       # ~60 packages, same as the "Acer"
+node app.js
+# API running on http://127.0.0.1:3000
+```
+
+- `npm install` with no package name: installs everything listed in `package.json`, using the versions from `package-lock.json`.
+- The first `npm install` on the server takes longer (downloads). Later ones are fast (cached).
+
+#### Part 6: Test from the Acer through an SSH tunnel
+
+The API listens on `127.0.0.1:3000` on the Dell. The Acer can't reach it directly (UFW blocks, and `127.0.0.1` is the inside door anyway). Solution: SSH tunnel (Phase 2 Lesson 6).
+
+On the Dell, `node app.js` should be running in one window.
+
+On the Acer, open Git Bash:
+
+```bash
+ssh -N -L 3000:127.0.0.1:3000 dell
+# no output, no prompt: the tunnel is open. Leave it running.
+```
+
+In another Git Bash window on the Acer:
+
+```bash
+curl http://localhost:3000
+# {"message":"Hello from the Dell API",...}
+
+curl http://localhost:3000/health
+# {"status":"ok"}
+
+curl http://localhost:3000/api/info
+# {"hostname":"atrocity-old-dell",...}
+```
+
+Or open a browser on the Acer: `http://localhost:3000`. The Dell's API, in the Acer's browser.
+
+How the tunnel works:
+
+```text
+Acer browser/curl  →  localhost:3000  →  ssh tunnel over port 22  →  Dell sshd  →  127.0.0.1:3000  →  Node.js
+```
+
+The API only ever sees connections from `127.0.0.1` (the Dell's loopback). To the API, it looks like a local request, but the tunnel carried it from the Acer.
+
+Stop the tunnel: `Ctrl + C` in the `ssh -N -L` window.
+Stop the API: `Ctrl + C` in the `node app.js` window on the Dell.
+
+#### Part 7: Environment variables (optional, for later)
+
+Create `.env` in `acer-copy` (this file never goes to Git):
+
+```bash
+cd ~/lab/git/acer-copy
+nano .env
+```
+
+```
+PORT=3000
+HOST=127.0.0.1
+NODE_ENV=development
+```
+
+Install `dotenv`:
+
+```bash
+npm install dotenv
+```
+
+Update `app.js` (add at the very top, before any other code):
+
+```javascript
+require('dotenv').config();
+```
+
+Then `process.env.PORT` reads from `.env` if it exists, or the system environment if not.
+
+Test:
+
+```bash
+node app.js                                   # still uses 127.0.0.1:3000 from .env
+PORT=4000 node app.js                         # environment variable overrides .env
+```
+
+On the server, create its own `.env` with server-specific values (database URLs later). Never push `.env` to Git. The `.gitignore` line from Part 1 blocks it.
+
+Commit the dotenv dependency:
+
+```bash
+git add package.json package-lock.json app.js
+git commit -m "Add dotenv support"
+git push
+```
+
+Deploy on the server:
+
+```bash
+cd ~/lab/git/server-copy
+git pull --ff-only
+npm install                                   # installs dotenv
+# create .env here with server-specific values (or just rely on defaults for now)
+node app.js
+```
+
+#### What we built
+
+- A working Express API on `127.0.0.1:3000`
+- JSON responses, routes, 404 handling
+- Deployed via `git pull` + `npm install`
+- Tested from the Acer through an SSH tunnel
+- Environment variables in `.env` (never committed)
+- Ready for Nginx (Lesson 3)
+
+The API isn't production-ready yet:
+- Runs in one terminal, dies if the window closes
+- No process manager (Lesson 7: PM2 or systemd)
+- No reverse proxy (Lesson 3: Nginx)
+- No HTTPS (Phase 5)
+- No logging beyond `console.log` (Phase 6: proper logs)
+
+But it's real code, running on the server, reachable through the tunnel. The foundation for the rest of Phase 3.
+
+### Lesson 3: Nginx (reverse proxy)
+
+Goal: put Nginx in front of the API on port 80, so the API stays on `127.0.0.1:3000` (the inside door) while Nginx answers on `0.0.0.0:80` (the outside door). Open port 80 in UFW for the home LAN only. Test from the Acer without a tunnel.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Reverse proxy | Sits in front of servers and forwards requests to them. Clients only talk to the proxy. |
+| Upstream / Backend | The server behind the proxy. Here: Node.js on `127.0.0.1:3000`. |
+| Virtual host | One web server, many sites. Nginx picks the site by the `Host` header or the `server_name`. |
+| Server block | Nginx's config for one site. Like Apache's `<VirtualHost>`. Stored in `/etc/nginx/sites-available/`. |
+| `sites-available` / `sites-enabled` | Available = all site configs. Enabled = active ones (symlinks into `sites-enabled`). Nginx only reads `sites-enabled`. |
+| `proxy_pass` | The directive that forwards requests to an upstream. Example: `proxy_pass http://127.0.0.1:3000;` |
+| `X-Forwarded-For` | A header the proxy adds with the real client's IP. Without it, the app only sees `127.0.0.1`. |
+| `X-Forwarded-Proto` | The original protocol (`http` or `https`). The app needs it to build correct links. |
+| TLS termination | The proxy handles HTTPS (certificates, encryption). The app behind it speaks plain HTTP on localhost. Done in Phase 5. |
+
+Why Nginx:
+
+```text
+Before Nginx:                   With Nginx:
+Client → Node.js :3000          Client → Nginx :80 → Node.js :3000 (loopback only)
+
+Problems:                       Gains:
+- Port 3000 open to network     - Only port 80 open
+- No HTTPS                      - TLS termination (Phase 5)
+- One app per port              - Multiple apps, one IP/port (virtual hosts)
+- No rate limiting              - Rate limits, caching, compression
+- If Node crashes, raw error    - Nginx serves an error page
+```
+
+The setup:
+
+```text
+           Wi-Fi (192.168.1.0/24) or Tailscale
+                       |
+                 UFW: port 80 open
+                       |
+              Nginx on 0.0.0.0:80
+         server_name _;  (accept any name)
+                       |
+            proxy_pass to 127.0.0.1:3000
+                       |
+              Node.js API (inside door)
+```
+
+#### Part 0: Install Nginx
+
+```bash
+sudo apt update
+sudo apt install nginx
+nginx -v                                      # nginx version: nginx/1.26.x
+systemctl status nginx                        # active (running)
+sudo ss -tlnp | grep nginx                    # listening on 0.0.0.0:80 and [::]:80
+curl -I http://localhost                      # HTTP/1.1 200 OK, Server: nginx/...
+```
+
+- Nginx starts automatically after install. The default page is served from `/var/www/html/`.
+- `0.0.0.0:80` and `[::]:80` = IPv4 and IPv6, every address, port 80. That's the outside door.
+- If port 80 is already taken (another web server): `ss -tlnp | grep ':80'` to see what, then stop it or pick another port.
+
+#### Part 1: Look at the default config
+
+```bash
+ls /etc/nginx/
+ls /etc/nginx/sites-available/
+ls -l /etc/nginx/sites-enabled/
+cat /etc/nginx/nginx.conf | grep -v '^#' | grep -v '^$'    # the main config, comments and blank lines removed
+cat /etc/nginx/sites-available/default | less
+```
+
+- `/etc/nginx/nginx.conf`: the main config. It includes `/etc/nginx/sites-enabled/*` near the end.
+- `/etc/nginx/sites-available/default`: the default site. It serves `/var/www/html/` on port 80.
+- `/etc/nginx/sites-enabled/default`: a symlink to `../sites-available/default`. That's what makes it active.
+
+Key lines in `nginx.conf`:
+
+| Line | Meaning |
+|---|---|
+| `user www-data;` | Nginx worker processes run as this user (not root). |
+| `worker_processes auto;` | One worker per CPU core. |
+| `include /etc/nginx/sites-enabled/*;` | Load every file in `sites-enabled` (the active sites). |
+
+Default site structure:
+
+```nginx
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    root /var/www/html;
+    index index.html;
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+```
+
+- `server { }`: a server block = one virtual host.
+- `listen 80 default_server`: the first site Nginx checks. It catches requests that don't match any other `server_name`.
+- `server_name _;`: accept any `Host` header.
+- `location / { }`: matches every path. `try_files` looks for a file, then a directory, then returns 404.
+
+#### Part 2: Create a site config for the API
+
+Disable the default site:
+
+```bash
+sudo rm /etc/nginx/sites-enabled/default
+# keep the file in sites-available, just unlink it from sites-enabled
+```
+
+Create the API config:
+
+```bash
+sudo nano /etc/nginx/sites-available/api
+```
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name _;                # accept any name (later: api.example.com)
+
+    access_log /var/log/nginx/api-access.log;
+    error_log /var/log/nginx/api-error.log;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        
+        # Pass request headers
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        
+        # Timeouts
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+Enable it:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/api /etc/nginx/sites-enabled/api
+ls -l /etc/nginx/sites-enabled/                       # api -> ../sites-available/api
+sudo nginx -t                                         # test config: syntax ok, test successful
+sudo systemctl reload nginx                           # apply without dropping connections
+```
+
+- `proxy_pass http://127.0.0.1:3000;`: forward every request to the Node.js API.
+- `proxy_set_header`: passes the original request info. Without them, the API sees every request as coming from `127.0.0.1` with no original host name.
+- `proxy_http_version 1.1`: the Node.js API speaks HTTP/1.1. Without this, Nginx defaults to 1.0.
+- `nginx -t`: checks the syntax. Always run it before `reload` or `restart`.
+- `systemctl reload nginx`: re-reads configs without stopping. Active connections stay open.
+
+#### Part 3: Start the API
+
+In the `server-copy` folder (or `acer-copy`, they're both on the Dell here):
+
+```bash
+cd ~/lab/git/server-copy
+node app.js
+# API running on http://127.0.0.1:3000
+# (leave it running)
+```
+
+#### Part 4: Test from the Dell (through Nginx)
+
+In another SSH window:
+
+```bash
+curl http://localhost
+# {"message":"Hello from the Dell API",...}
+
+curl http://localhost/health
+# {"status":"ok"}
+
+curl http://localhost/api/info
+# {"hostname":"atrocity-old-dell",...}
+
+curl -I http://localhost
+# HTTP/1.1 200 OK
+# Server: nginx/1.26.x
+# Content-Type: application/json; charset=utf-8
+```
+
+- `http://localhost` = port 80 by default. Nginx answers, forwards to Node.js, returns the response.
+- `Server: nginx/...`: Nginx inserted its own header. The client sees Nginx, not Node.js. That's the proxy's job: hide the backend.
+- Compare to `curl -I http://127.0.0.1:3000`: `Server: ` is missing or says the Node framework. Direct to the API, Nginx never saw it.
+
+Check the logs:
+
+```bash
+sudo tail -f /var/log/nginx/api-access.log
+# 192.168.1.8 - - [...] "GET / HTTP/1.1" 200 ... "curl/8.x" "-"
+```
+
+- Real client IP (`192.168.1.8`, the Dell itself in this test). Later, from the Acer, it will be `192.168.1.12`.
+- `tail -f`: follows the file live. `Ctrl + C` stops it.
+
+#### Part 5: Open port 80 in UFW (home LAN only)
+
+Right now, only the Dell can reach Nginx (testing on `localhost`). Open it to the home Wi-Fi:
+
+```bash
+sudo ufw status numbered                              # only SSH from 192.168.1.0/24 and Tailscale
+sudo ufw allow from 192.168.1.0/24 to any port 80 proto tcp comment 'HTTP from home LAN'
+sudo ufw status numbered
+# [1] 22/tcp                     ALLOW IN    192.168.1.0/24   # SSH from home LAN
+# [2] 22/tcp on tailscale0       ALLOW IN    Anywhere         # SSH over Tailscale
+# [3] 80/tcp                     ALLOW IN    192.168.1.0/24   # HTTP from home LAN
+# [4] 22/tcp (v6) on tailscale0  ALLOW IN    Anywhere (v6)    # SSH over Tailscale
+```
+
+- Port 80 is open only to the home Wi-Fi. The public internet (if it could reach the Dell, which CGNAT blocks) still can't.
+- Tailscale doesn't have a rule for port 80 yet. Add it in Phase 5 when HTTPS is ready, or now for testing: `sudo ufw allow in on tailscale0 to any port 80 proto tcp comment 'HTTP over Tailscale'`.
+
+#### Part 6: Test from the Acer (no tunnel needed)
+
+On the Acer, Git Bash:
+
+```bash
+curl http://192.168.1.8
+# {"message":"Hello from the Dell API",...}
+
+curl http://192.168.1.8/health
+# {"status":"ok"}
+
+curl -I http://192.168.1.8
+# HTTP/1.1 200 OK
+# Server: nginx/1.26.x
+```
+
+Or open a browser on the Acer: `http://192.168.1.8`. The API, through Nginx, no tunnel.
+
+Check the Dell's Nginx log:
+
+```bash
+sudo tail -n 5 /var/log/nginx/api-access.log
+# 192.168.1.12 - - [...] "GET / HTTP/1.1" 200 ...
+```
+
+`192.168.1.12` = the Acer. Nginx sees the real client IP because it listens on the network. The API still sees `127.0.0.1` (Nginx's connection to it), but the `X-Forwarded-For` header holds `192.168.1.12`.
+
+Prove it in Express (optional): log the headers in `app.js`:
+
+```javascript
+app.get('/', (req, res) => {
+  console.log('Client IP:', req.ip);
+  console.log('X-Forwarded-For:', req.headers['x-forwarded-for']);
+  res.json({ message: 'Hello from the Dell API', ... });
+});
+```
+
+Restart the API (`Ctrl + C`, then `node app.js`), then `curl http://192.168.1.8` from the Acer. The Dell terminal shows:
+
+```text
+Client IP: ::ffff:127.0.0.1
+X-Forwarded-For: 192.168.1.12
+```
+
+- `req.ip` = Nginx's connection (loopback). The API never sees the real client.
+- `req.headers['x-forwarded-for']` = the Acer. Nginx added it.
+- In production, trust the proxy: `app.set('trust proxy', 1)` in Express, then `req.ip` reads `X-Forwarded-For`.
+
+#### Part 7: What we built
+
+- Nginx on port 80, forwarding to Node.js on `127.0.0.1:3000`
+- The API stays on the inside door, only Nginx faces the network
+- UFW allows port 80 from the home LAN (and optionally Tailscale)
+- The Acer reaches the API at `http://192.168.1.8`, no tunnel needed
+- Nginx hides the backend: clients see `Server: nginx`, not Node.js
+
+Still to do:
+- HTTPS with Let's Encrypt (Phase 5)
+- Multiple apps behind one Nginx (virtual hosts with different `server_name`)
+- Rate limiting, caching, compression (Phase 5)
+- Run the API as a service (Lesson 7: PM2 or systemd)
+
+The API is now reachable from the home network through a proper reverse proxy. The setup for Lesson 4 (databases) and beyond.
 
 ---
 
@@ -2569,6 +5570,714 @@ Status: solved. Logged in as `atrocity@atrocity-old-dell`.
 - Fix: `ls -l /etc/netplan/` to see the real name, and `sudo grep -l enp2s0 /etc/netplan/*.yaml` to find the file with the Ethernet config.
 - Lesson: look before you act. Use `Tab` to complete paths, so you only ever type names that really exist.
 - Status: solved. My Ethernet config is in `/etc/netplan/00-installer-config.yaml` (the name Ubuntu's server installer, "subiquity", uses).
+
+### Deleted the SSH rule: `ssh dell` → `Connection timed out`
+
+- Seen (Dec 18): Lesson 5, Part 4. Ran `sudo ufw delete 1` to remove the test rule, but rule 1 was SSH (the test rule was 2). Confirmed with `y`. Then stopped the `ufw-undo` safety timer. From the Acer: `ssh: connect to host 192.168.1.8 port 22: Connection timed out`.
+- Why open sessions survived: UFW lets established connections continue. Only new connections hit the rules.
+- Fix, from a session that's still open:
+
+```bash
+sudo ufw insert 1 allow from 192.168.1.0/24 to any port 22 proto tcp comment 'SSH from home LAN'
+sudo ufw status numbered       # [1] 22/tcp ..., [2] 5000/tcp ...
+```
+
+  Then a new Git Bash window on the Acer: `ssh dell`.
+- No session left: open the lid, log in at the console, run the same `insert` command (or `sudo ufw disable`).
+- Lessons:
+  - `ufw delete` prints the rule it's about to delete. Read that line before `y`.
+  - Keep the safety timer running until every change is tested from a new window, not just until the first test passes.
+  - Run `ufw status numbered` right before every delete. Numbers shift.
+- Status: solved (Dec 18). Ran `insert 1` from an SSH window that was still open, then `delete 2` (it printed `port 5000 ... nc test`). Final rules: only `[1] 22/tcp ALLOW IN 192.168.1.0/24`. Checked from the Acer: port 22 answers again (`publickey`), port 5000 times out.
+- Why the open window saved me: it was connected before the rule was deleted, and UFW lets established connections continue. Keeping one session open during firewall changes is exactly for this.
+
+### `bash: $'\302\203curl': command not found`, and a `>` prompt
+
+- Seen (Dec 19, Git Bash on the Acer): pasted `curl -i "http://localhost:8080/?from=acer"`. It showed as `ccurl` and failed. Pressing `↑` and `Enter` repeated the same broken line.
+- Meaning of `$'\302\203curl'`: bash prints names with unusual bytes in `$'...'` form, as octal numbers. `\302\203` = the two UTF-8 bytes of U+0083, an invisible control character. It came in with the paste, glued to the front of `curl`.
+- Rule: `command not found` with `$'\...'` = a hidden character. Clear the line (`Ctrl + C`) and type the command by hand.
+- The `>` after `curl -i "http://localhost:8080/`: an opening `"` with no closing one. bash waits for the rest of the command and shows its continuation prompt (PS2, `>`), same as PowerShell's `>>`. Everything typed there (`hello world`) becomes part of the string. `Ctrl + C` cancels.
+- Avoid quotes and `?` when typing by hand: `curl -i http://localhost:8080/index.html`.
+
+### Pasted text shows up as `[200~sudo ...~`
+
+- Seen (Dec 18): `[200~sudo: command not found` and `^[[200~nc -l 5000`.
+- Cause: bracketed paste. The terminal wraps pasted text in invisible markers (`ESC [200~` ... `ESC [201~`) so the shell knows it was pasted, not typed. When the shell isn't ready for them (just after `Ctrl + C`, or while a program owns the screen), the markers become part of the command.
+- Fix: `Ctrl + C` to clear the line, paste again at a clean prompt. Or type the command.
+
+### `Command 'powershell' not found, but can be installed with: sudo snap install powershell`
+
+- Seen (Dec 12): Lesson 4, Part 3. Ran the Acer's test command (`powershell ... Test-NetConnection ...`) in the SSH window, so on the Dell.
+- Cause: the wrong machine again (like the nano/sshd_config.d entry below). PowerShell is a Windows program. Ubuntu offers to install a Linux version, which isn't the point here. Don't install it.
+- Fix: run Acer commands in a Git Bash window whose prompt is `ACER@Acer-Alg MINGW64`. Or use a command that exists on both: `curl -v telnet://192.168.1.8:5000`.
+- Habit: before pasting, read the prompt.
+
+### nano: `Error writing C:/Program Files/Git/etc/ssh/sshd_config.d/00-keys-only.conf: No such file or directory`
+
+- Seen (Dec 8): Lesson 2, Step 6. The nano title bar showed `C:/Program Files/Git/etc/ssh/sshd_config.d/00-keys-only.conf`.
+- Cause: ran in a Git Bash window on the Acer, not in the SSH session on the Dell. In Git Bash, `/etc` is Git's own folder, `C:\Program Files\Git\etc`. There's no `sshd_config.d` in it, so nothing could be saved.
+- Nothing changed on either machine. Leave nano with `Ctrl + X`, then `N`.
+- Fix: run Step 6 in the window whose prompt is `atrocity@atrocity-old-dell:~$`.
+- Ways to tell where I am: the prompt (`ACER@... MINGW64` vs `atrocity@atrocity-old-dell`), nano's title bar (`C:/...` = Windows), `hostname`, `uname -a` (`MINGW64_NT...` vs `Linux atrocity-old-dell ...`).
+
+### SSH asks for the key passphrase, then for the password anyway
+
+- Seen (Dec 7): `Enter passphrase for key '/c/Users/ACER/.ssh/id_ed25519_dell':`, then `atrocity@192.168.1.8's password:`. Journal: `Accepted password`, not `Accepted publickey`.
+- Checked: `ssh -v ... -i ~/.ssh/id_ed25519_dell.pub` with `BatchMode=yes` → `Server accepts key`. So `authorized_keys` and its permissions on the Dell were fine.
+- Cause: the passphrase. Empty (`Enter`) = ssh skips the key without a message. Wrong = `Bad passphrase, try again`.
+- Fix: test it with `ssh-keygen -y -f ~/.ssh/id_ed25519_dell`. Forgotten = new key + `ssh-copy-id` + delete the old line from `authorized_keys` (Lesson 2 in Git Bash).
+- Lesson: `ssh -v` shows exactly where a login goes wrong. Find out which side fails before changing anything.
+- Status: solved (Dec 8). Made a new key without a passphrase (`SHA256:cFDp...0Luk`) and installed it. Checked from the Acer: `Server accepts key`, and `ssh-keygen -y -P "" -f ~/.ssh/id_ed25519_dell` succeeds (`-P ""` = try an empty passphrase), so there's no passphrase.
+- Trade-off of no passphrase: anyone who copies the file, or uses my unlocked Windows account, can log in to the Dell. OK for a home lab if the Acer is locked when I'm away (`Win + L`). Add one any time: `ssh-keygen -p -f ~/.ssh/id_ed25519_dell` (the key on the Dell doesn't change, only how it's stored on the Acer).
+- Clean-up: the old key's line may still be in the Dell's `authorized_keys`. List them with `ssh-keygen -lf ~/.ssh/authorized_keys` and delete the `I9zc...` line.
+- Key login confirmed (Dec 7, 20:14): `Accepted publickey for atrocity from 192.168.1.4 port 61491 ssh2: ED25519 SHA256:cFDp...0Luk`. The fingerprint in the log says exactly which key was used.
+- `ssh-keygen -lf ~/.ssh/authorized_keys` showed both keys: `I9zc...` (line 1, old) and `cFDp...` (line 2, new). After two `nano` runs, the Dell still accepted the old key (checked from the Acer by offering its public half: `Server accepts key ... I9zc...`). So the line wasn't deleted or the file wasn't saved.
+- Delete it in nano: open the file (cursor starts on line 1 = the old key), `Ctrl + K`, `Ctrl + O`, `Enter`, `Ctrl + X`. Check: `ssh-keygen -lf ~/.ssh/authorized_keys` → only `cFDp...`.
+- `Ctrl + X` on an unsaved file asks `Save modified buffer?`. `N` throws the changes away. `Y`, then `Enter`, saves.
+
+#### My Lesson 2 results (Dec 7, 20:30–20:33)
+
+```text
+Dell:  ssh-keygen -lf ~/.ssh/authorized_keys
+       256 SHA256:cFDpTT/0VBoQc0OzrKdo7v8/HQXvB6pk4kAGk/A0Luk acer-to-dell (ED25519)     <- only the new key
+Dell:  sudo nano /etc/ssh/sshd_config.d/00-keys-only.conf ; sudo sshd -t ; sudo systemctl reload ssh   (no output = OK)
+Acer:  ssh dell                                         -> logged straight in
+Dell:  ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password atrocity@192.168.1.8
+       atrocity@192.168.1.8: Permission denied (publickey).
+Acer:  ssh -v -o BatchMode=yes -o PreferredAuthentications=none atrocity@192.168.1.8 exit
+       debug1: Authentications that can continue: publickey                         <- was "publickey,password"
+```
+
+- The password test ran inside the Dell session, so the Dell tested itself. Still a valid test: the answer comes from the server, and the server now offers one method only.
+- `PreferredAuthentications=none` asks the server "which ways in do you offer?" without trying any. Handy to check a server's settings from outside.
+- Confirm all three settings on the Dell: `sudo sshd -T | grep -Ei "^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin)"` → `no` for each.
+- The Dell now accepts exactly one way in over the network: the key in `~/.ssh/id_ed25519_dell` on the Acer. Back-up way in: the Dell's own keyboard and screen.
+- Leftover on the Acer: a stray, 1-byte `~/.ssh/authorized_keys` (from running `nano ~/.ssh/authorized_keys` in Git Bash). The Acer runs no SSH server, so it does nothing. Remove it in Git Bash: `rm ~/.ssh/authorized_keys`.
+- `sudo sshd -T` (Dec 7): `permitrootlogin no`, `passwordauthentication no`, `kbdinteractiveauthentication no`. All three confirmed.
+
+### Lesson 3: Headless
+
+Goal: the Dell runs with the lid closed, no screen, no keyboard, always at the same address, and comes back by itself after a reboot.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| Headless | A computer run without a monitor, keyboard or mouse, managed only over the network |
+| DHCP lease | The router lends an IP for a set time. The device renews it before it runs out. After a long gap (the Dell off for a day, the router restarted), it may get a different one. |
+| DHCP pool | The range of addresses the router hands out, e.g. `192.168.1.2`–`192.168.1.254` |
+| DHCP reservation | A rule in the router: "this MAC always gets this IP". The Dell still uses DHCP, nothing changes on it. Also called static lease, address reservation, DHCP binding. |
+| Static IP | The device sets its own address and ignores DHCP. Must be outside the DHCP pool, or the router may hand the same address to someone else (an IP conflict). |
+| MAC randomization | Some devices invent a new MAC per network for privacy. A reservation only works if the MAC stays the same. |
+| systemd-logind | The service that manages logins, and also power keys and the lid switch |
+| Suspend | Sleep: RAM stays powered, everything else stops. The network goes down, so a suspended server is offline. |
+
+Reservation vs static IP:
+
+| | DHCP reservation (my choice) | Static IP on the Dell |
+|---|---|---|
+| Set where | Router admin page | `/etc/netplan/` on the Dell |
+| Risk | None on the Dell | A typo over SSH = Dell unreachable (use `netplan try`) |
+| Gateway, DNS | Still from DHCP | Must be typed in by hand |
+| Moving to another network | Works there too (plain DHCP) | Breaks until edited |
+| Needs | Router admin access | Nothing |
+
+#### Part 1: The Dell's MAC and lease (read-only)
+
+```bash
+ip link show wlp3s0                          # link/ether xx:xx:...  = the MAC
+cat /sys/class/net/wlp3s0/addr_assign_type   # 0 = the card's permanent MAC, 3 = randomized
+ip -4 addr show wlp3s0                       # inet 192.168.1.8/24 ... valid_lft <seconds> = lease time left
+networkctl status wlp3s0 | grep -iE "address|gateway|dhcp"
+```
+
+- `networkctl status` also prints `Hardware Address` (the MAC) because `grep address` matches it. Blank it out before sharing.
+- `addr_assign_type` `0` = the reservation can rely on this MAC. (Netplan + networkd don't randomize by default.)
+- `valid_lft 86400sec` would mean a 24-hour lease. The Dell renews it halfway through.
+- The MAC goes into the router form. It's fine to write down, but keep it out of the public repo.
+
+My Part 1 results (Dec 10):
+
+```text
+cat /sys/class/net/wlp3s0/addr_assign_type   ->  0
+ip -4 addr show wlp3s0
+    inet 192.168.1.8/24 metric 600 brd 192.168.1.255 scope global dynamic wlp3s0
+       valid_lft 86196sec preferred_lft 86196sec
+```
+
+- `0` = permanent MAC. The reservation can rely on it.
+- The lease is 24 h (86,400 s). `86196` left = renewed 204 s (~3.5 min) earlier. `dynamic` = the address came from DHCP (a reservation is still DHCP).
+- `preferred_lft` = how long the address stays the preferred one for new connections. With DHCP it's the same as `valid_lft`.
+
+Test from the Acer (Dec 10), three days after the reservation:
+
+```text
+ping -n 4 192.168.1.8   ->  4 received, 0% loss, 9–39 ms, TTL=64
+ssh dell                ->  logged straight in. Banner: IPv4 address for wlp3s0: 192.168.1.8, Users logged in: 0
+```
+
+- Fresh lease + no console login + load 0.63 = the Dell had probably just booted, asked for an address from scratch, and got `.8` again. Confirm: `uptime`.
+- Acer → Dell = 9–39 ms, Dell → router = ~4 ms. Wi-Fi to Wi-Fi crosses the air twice (Acer → router → Dell). Steadily rising times can mean Wi-Fi power saving: `iw dev wlp3s0 get power_save`.
+- The update count changed from "19, 18 security" to "19, 1 security": `unattended-upgrades` installs security fixes by itself every day. Its log: `/var/log/unattended-upgrades/unattended-upgrades.log`.
+
+Restarted Lesson 3 (first attempt not finished). Before starting, from the Acer: `ping -n 2 192.168.1.8` → 2 replies, `TTL=64` (Linux), but ~180 ms. A LAN round trip should be a few ms (the Dell → router ping in Lesson 1 was ~4.5 ms). Suspect: Wi-Fi power saving on the Dell (the card naps and holds incoming packets until it wakes). Check with `iw dev wlp3s0 get power_save` (`iw` = the Wi-Fi configuration tool, read-only here).
+
+My Part 1 results (MAC and DUID left out):
+
+```text
+addr_assign_type  ->  0
+ip -4 addr        ->  inet 192.168.1.8/24 ... valid_lft 84814sec preferred_lft 84814sec
+networkctl status wlp3s0
+             Address: 192.168.1.8 (DHCPv4 via 192.168.1.1)
+             Gateway: 192.168.1.1
+  IPv6 Address Generation Mode: eui64
+     DHCPv4 Client ID: IAID:0x.../DUID
+  Dec 08 15:57:39 ... wlp3s0: DHCPv4 address 192.168.1.8/24, gateway 192.168.1.1 acquired from 192.168.1.1
+```
+
+| Line | Meaning |
+|---|---|
+| `addr_assign_type 0` | The Wi-Fi card uses its permanent MAC. A reservation can rely on it. |
+| `valid_lft 84814sec` | ~23.5 h left on the lease, so the router lends IPs for 24 h (86,400 s). The Dell asks to renew at the halfway point (12 h). |
+| `preferred_lft` | How long the address is preferred for new connections. For DHCPv4 it's the same as `valid_lft`. |
+| `DHCPv4 via 192.168.1.1` / `acquired from 192.168.1.1` | The router is both the DHCP server and the gateway. So the reservation goes in the router. |
+| `DHCPv4 Client ID: IAID.../DUID` | How the Dell introduces itself to the DHCP server. systemd-networkd sends a DUID (an ID built from `/etc/machine-id`), not the MAC. Most home routers reserve by the MAC anyway, because every DHCP request also carries the MAC. |
+| `IPv6 Address Generation Mode: eui64` | IPv6 addresses on this card are built from the MAC (see below). |
+
+- Plan B if the reservation doesn't stick (Part 4 shows a different IP): the router may be matching the client ID, not the MAC. Fix: add `dhcp-identifier: mac` under `wlp3s0:` in netplan (same indent as `dhcp4`), then `sudo netplan try`. Not needed unless Part 4 fails.
+- EUI-64: the last half of an IPv6 address is made from the MAC. Insert `ff:fe` in the middle of the MAC and flip one bit. Check without posting it: `ip -6 addr show wlp3s0 scope global`. `ff:fe` in the middle of the address = the MAC is inside my public IPv6 address, and every IPv6 website the Dell talks to can read it. Fix later (Lesson 4, public vs private IP): `ipv6-privacy: true` in netplan (temporary IPv6 addresses for outgoing connections).
+- The DUID and IAID are not secrets, but they're stable unique IDs for this machine. Keep them out of the repo.
+
+#### Part 2: Reserve `192.168.1.8` in the router (Acer)
+
+1. Browser: `http://192.168.1.1`. Log in with the admin user and password, usually printed on a sticker on the router (not the Wi-Fi password).
+2. Find the reservation page. Names vary by model: LAN → DHCP Server → Static/Reserved IP, "Address Reservation", "DHCP Binding", or a "Reserve" button in the connected-devices list.
+3. Add: MAC = the Dell's Wi-Fi MAC, IP = `192.168.1.8`, name = `dell`. Save.
+4. The DHCP clients list should now mark the Dell as static/reserved.
+
+- Keeping `.8` (the current address) means nothing changes right now, so SSH doesn't drop.
+- If the router insists the IP is outside its pool (or inside, some only allow one or the other), pick what it accepts, then update `HostName` in the Acer's `~/.ssh/config`.
+- Still using the default admin password? Change it while I'm there. Anyone on the Wi-Fi can open that page.
+- The real test is the reboot in Part 4.
+
+My router (Dec 8): the page is called "Static DHCP" (tick "Activate Static DHCP", then "Add New Static Lease"). Fields: MAC address and IP only, no name field. Up to 8 entries. Changes need "Apply".
+
+```text
+#  Status  MAC Address        IP Address    Modify
+1  (bulb)  <Dell Wi-Fi MAC>   192.168.1.8   edit / delete
+```
+
+- No name needed: the router matches on the MAC. The connected-devices list may still show `atrocity-old-dell`, because networkd sends the hostname in its DHCP request.
+- Check the MAC typed in the router against `ip link show wlp3s0` (`link/ether`). Case and `-` vs `:` don't matter. One wrong character = the reservation never matches.
+- Quick test without a reboot: `sudo networkctl renew wlp3s0`, then `ip -4 addr show wlp3s0`. Still `192.168.1.8`, and `valid_lft` back at the full lease time. A frozen SSH session = the Dell got a different IP, so recheck the MAC.
+
+#### Part 3: Don't sleep when the lid closes (Dell)
+
+See the current setting:
+
+```bash
+systemd-analyze cat-config systemd/logind.conf | grep -i lid
+```
+
+- `#HandleLidSwitch=suspend`: lines starting with `#` show the built-in default. Lid closed = suspend.
+- `HandleLidSwitchExternalPower`: same, but on the charger. Unset = copies `HandleLidSwitch`.
+- `HandleLidSwitchDocked`: with an external monitor or dock. Default `ignore`.
+
+Override with a drop-in (same idea as `sshd_config.d`):
+
+```bash
+sudo mkdir -p /etc/systemd/logind.conf.d
+sudo nano /etc/systemd/logind.conf.d/10-server-lid.conf
+```
+
+```ini
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+```
+
+- `mkdir -p` first: the folder doesn't exist yet, and nano can't save into a missing folder.
+- `ignore` = closing the lid does nothing. The screen still goes dark with the lid shut on most laptops.
+- Check: `systemd-analyze cat-config systemd/logind.conf | grep -i lid` now lists my file and the three `ignore` lines.
+- It takes effect when logind restarts. The reboot in Part 4 does that.
+
+Optional, belt and braces: stop anything from ever putting the server to sleep.
+
+```bash
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+systemctl status sleep.target            # Loaded: masked
+```
+
+Undo: `sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target`.
+
+#### Part 4: The headless test
+
+1. Reboot from SSH, and close the lid as soon as it goes down:
+
+```bash
+sudo reboot
+```
+
+2. On the Acer, wait ~30 s, then:
+
+```bash
+ping -n 4 192.168.1.8          # Git Bash uses Windows' ping: -n = count (Linux uses -c)
+ssh dell
+```
+
+3. On the Dell, with the lid closed the whole time:
+
+```bash
+hostname -I                                              # 192.168.1.8 again
+journalctl -b -u systemd-logind --no-pager | tail -n 5   # "Lid closed." with no "Suspending..." after it
+uptime
+paste <(cat /sys/class/thermal/thermal_zone*/type) <(cat /sys/class/thermal/thermal_zone*/temp)
+```
+
+- `paste a b`: put two lists side by side. `<(command)` = use a command's output as if it were a file.
+- Temperatures are in millidegrees: `52000` = 52 °C. `x86_pkg_temp` = the CPU. Idle with the lid closed should stay well under 70 °C. Keyboard vents get blocked on some laptops, so check again after an hour.
+
+Optional extras for an always-on laptop:
+- BIOS (`F2` at the Dell logo): look for "AC Behavior → Wake on AC" (wording varies). After a long power cut drains the battery, the laptop turns itself back on when power returns.
+- Wi-Fi power saving can add lag and drops: `iw dev wlp3s0 get power_save`. `on` = worth turning off later.
+
+#### My Part 3–4 results (Dec 10)
+
+```text
+uptime  ->  17:31:42 up 5 min, 2 users
+systemd-analyze cat-config systemd/logind.conf | grep -i lid
+#HandleLidSwitch=suspend                         <- built-in defaults (commented out)
+#HandleLidSwitchExternalPower=suspend
+#HandleLidSwitchDocked=ignore
+#LidSwitchIgnoreInhibited=yes
+# /etc/systemd/logind.conf.d/10-server-lid.conf  <- my drop-in, read after the defaults
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+journalctl -b -u systemd-logind
+17:27:00 Lid closed.
+17:27:02 Lid opened.
+17:27:48 New session '3' of user 'atrocity' with class 'user' and type 'tty'.   <- console login
+17:28:13 Lid closed.                                                            <- no "Suspending..." after it
+```
+
+- Rebooted, got `192.168.1.8` again (reservation works), stayed up with the lid closed, reachable with `ssh dell`. Headless works.
+- `cat-config` prints every file in the order systemd reads them. Later files win, so the drop-in overrides the defaults.
+- `LidSwitchIgnoreInhibited=yes`: programs can't block the lid action. Irrelevant now that the action is `ignore`.
+- `2 users` = the console session (tty) + my SSH session.
+- logind session classes: `user` = a real login, `manager` = the `user@1000.service` that runs alongside my first session.
+
+Temperatures (lid closed a few minutes, values in millidegrees):
+
+| Sensor | What it is | Reading |
+|---|---|---|
+| `x86_pkg_temp` | The CPU package. The one to watch. | 31 °C |
+| `B0D4` | The processor's thermal device as Dell's firmware (Intel DPTF) exposes it (PCI bus 0, device 4) | 29 °C |
+| `pch_skylake` | The chipset (Platform Controller Hub) | 26 °C |
+| `TMEM`, `SEN1`, `SEN2` | Board sensors named by Dell's firmware. `TMEM` is probably near the memory. | 28–36 °C |
+| `acpitz` | A generic ACPI thermal zone from the firmware | 25 °C |
+| `INT3400 Thermal` | Intel DPTF's manager device. Often a placeholder value. | 20 °C |
+
+Re-check after a few hours closed. Idle under ~70 °C is fine.
+
+Leaving the console logged in: session 3 (tty1) stayed open under the closed lid, so anyone opening it gets my shell. `exit` at the console before closing the lid, or end it from SSH: `loginctl list-sessions` (find the `tty1` one), then `sudo loginctl terminate-session <id>`.
+
+### Lesson 4: Networking tools
+
+Goal: see how traffic actually moves: names turned into addresses (DNS), which programs listen on which ports, TCP vs UDP, what the internet sees of my home, the path packets take, and web requests from the terminal. Every later phase (Nginx, databases, Docker, HTTPS) builds on this.
+
+#### Definitions
+
+| Term | Definition |
+|---|---|
+| DNS | Domain Name System: turns names (`google.com`) into IP addresses. The internet's phone book. |
+| Resolver | The program that asks DNS servers on my behalf and caches answers. On the Dell: `systemd-resolved`, listening on `127.0.0.53`. |
+| DNS server | Answers the questions. At home usually the router (`192.168.1.1`), which forwards to the ISP's servers. |
+| Record types | `A` = IPv4 address, `AAAA` = IPv6, `CNAME` = alias for another name, `MX` = mail server, `NS` = which servers are in charge of the domain, `TXT` = free text (domain verification, email rules) |
+| DNS TTL | How many seconds an answer may be cached. Not the same as ping's TTL (the hop counter). |
+| Socket | One end of a conversation: IP + port + protocol |
+| Listening | A program waiting for connections on a port |
+| Well-known ports | 0–1023. Only root may open them on Linux. Why Nginx starts as root and Node dev servers use 3000. |
+| Ephemeral port | The random high port a client picks for each connection. Linux: 32768–60999. Windows: 49152–65535 (the Acer's 53500, 61491 in my SSH logs). |
+| ICMP | Network control messages: ping, "destination unreachable", "time exceeded" (traceroute uses that one) |
+| Hop | One router along the path |
+| CGNAT | Carrier-grade NAT: the ISP shares one public IPv4 address between many customers. The router's WAN address is then `100.64.0.0`–`100.127.255.255`. Port forwarding from the internet can't work. |
+| HTTP / HTTPS | The web's protocol, port 80 / the same encrypted with TLS, port 443 |
+
+TCP vs UDP:
+
+| | TCP | UDP |
+|---|---|---|
+| Connection | Handshake first (SYN, SYN-ACK, ACK) | None: just send |
+| Delivery | Guaranteed, in order, resent if lost | Best effort: may be lost or arrive out of order |
+| Cost | More overhead, slower start | Light and fast |
+| In `ss` | `LISTEN`, `ESTAB` | `UNCONN` (no connections exist) |
+| Used by | SSH, HTTP/HTTPS, PostgreSQL, MongoDB, Redis | DNS lookups, DHCP, NTP (clock sync), video calls, games, HTTP/3 |
+
+#### Part 1: The troubleshooting ladder
+
+Test one layer at a time, from closest to furthest. The first step that fails is where the problem is.
+
+```bash
+ping -c 3 192.168.1.1        # 1. the router: is my local network OK?
+ping -c 3 8.8.8.8            # 2. an internet address (Google's DNS): is the internet reachable?
+ping -c 3 google.com         # 3. a name: does DNS work?
+curl -I https://google.com   # 4. a real web request: does the service answer?
+```
+
+| First failure | Problem is |
+|---|---|
+| 1 | Wi-Fi or the LAN |
+| 2 | The router or the ISP |
+| 3 | DNS |
+| 4 | The service itself, or a firewall on the way |
+
+Some networks block ping (ICMP) while everything else works, so a failed ping alone isn't proof.
+
+#### Part 2: DNS
+
+```bash
+cat /etc/resolv.conf           # nameserver 127.0.0.53 = "ask the local resolver"
+ls -l /etc/resolv.conf         # a symlink into /run/systemd/resolve/
+resolvectl status wlp3s0       # "Current DNS Server": where the resolver forwards to (from DHCP)
+resolvectl query google.com    # look up a name through the resolver
+getent hosts google.com        # the lookup every program uses (checks /etc/hosts first, then DNS)
+cat /etc/hosts                 # local overrides: names that never reach DNS
+```
+
+`dig` (Domain Information Groper): the DNS debugging tool. It asks DNS directly and skips `/etc/hosts`, unlike `getent hosts`. If `command not found`: `sudo apt install bind9-dnsutils`. See doubt #22 in [linux-doubts.md](linux-doubts.md).
+
+```bash
+dig google.com                 # the full answer
+dig google.com                 # again: much faster, and the TTL is lower (cached)
+dig +short google.com AAAA     # IPv6 address
+dig +short gmail.com MX        # mail servers
+dig +short google.com NS       # the servers in charge of google.com
+dig @1.1.1.1 google.com        # ask Cloudflare's DNS directly, skipping my resolver and router
+dig +tcp google.com            # the same question over TCP instead of UDP
+```
+
+Reading `dig google.com`:
+
+```text
+;; ANSWER SECTION:
+google.com.        300    IN    A    142.250.x.x
+name               TTL    class type value
+;; Query time: 21 msec
+;; SERVER: 127.0.0.53#53(127.0.0.53) (UDP)
+```
+
+- `status:` in the `HEADER` line: `NOERROR` = it worked, `NXDOMAIN` = the name doesn't exist, `SERVFAIL` = the DNS server had a problem.
+- `IN` = internet class (practically always).
+- `SERVER ... (UDP)` vs `(TCP)` with `+tcp`: DNS normally uses UDP port 53, TCP for large answers.
+- The dot at the end of `google.com.` = the root of DNS. Every full name ends there.
+
+#### Part 3: Ports and listening programs
+
+```bash
+sudo ss -tulpn                                   # t TCP, u UDP, l listening, p process, n numbers
+sudo ss -tnp                                     # current TCP connections (no -l): my SSH session
+grep -wE "22/tcp|53/udp|80/tcp|443/tcp" /etc/services   # the standard port-name list
+cat /proc/sys/net/ipv4/ip_local_port_range       # Linux's ephemeral range: 32768 60999
+```
+
+Reading `ss -tulpn`:
+
+| Column | Meaning |
+|---|---|
+| `Netid` | `tcp` or `udp` |
+| `State` | `LISTEN` (TCP, waiting), `UNCONN` (UDP, open but no connections) |
+| `Local Address:Port` | Where it listens. `0.0.0.0` / `[::]` / `*` = every address, reachable from the network. `127.0.0.1`, `127.0.0.53`, `[::1]`, `%lo` = only from the Dell itself. |
+| `Peer Address:Port` | `*` for listeners. The other end for connections. |
+| `Process` | Program name and PID |
+
+What I expect on the Dell: SSH on `0.0.0.0:22` and `[::]:22` (process `systemd`, because of socket activation), the DNS resolver on `127.0.0.53:53` and `127.0.0.54:53` (TCP and UDP), chrony on `127.0.0.1:323` (UDP), probably networkd's DHCP client on UDP port 68. Everything except port 22 is localhost-only. That's the server's whole attack surface from the network: one port.
+
+A listener of my own, reached from the Acer:
+
+Dell, SSH window 1:
+
+```bash
+nc -l 5000                     # listen on TCP port 5000 (if missing: sudo apt install netcat-openbsd)
+```
+
+Dell, SSH window 2 (`ssh dell` in a second Git Bash window):
+
+```bash
+sudo ss -tlnp | grep 5000      # LISTEN 0.0.0.0:5000 ... "nc"
+nc localhost 5000              # type a line + Enter: it appears in window 1. Ctrl + C to end.
+```
+
+Acer, Git Bash (start `nc -l 5000` again in window 1 first, it exits after each connection):
+
+```bash
+powershell -NoProfile -Command "Test-NetConnection 192.168.1.8 -Port 5000"     # TcpTestSucceeded : True
+```
+
+- `nc` (netcat): opens a raw TCP (or UDP with `-u`) connection. Whatever is typed is sent as-is.
+- The Acer could connect because nothing blocks port 5000: `ufw status` is `inactive`. Any program that listens on `0.0.0.0` is open to the whole Wi-Fi. Lesson 5's firewall changes that.
+- Port closed (nc not running): `TcpTestSucceeded : False`, and on the Dell the kernel answers "connection refused".
+
+#### Part 4: Private vs public, IPv4 vs IPv6
+
+```bash
+curl -4 -s https://ifconfig.me ; echo     # my public IPv4, as the internet sees it
+curl -6 -s https://ifconfig.me ; echo     # my public IPv6
+ip -6 addr show wlp3s0 scope global       # the Dell's own IPv6 address
+```
+
+- `ifconfig.me` is a third-party website that replies with the address my request came from. `-4` / `-6` = force IPv4 / IPv6. `; echo` adds the missing newline.
+- IPv4: the Dell is `192.168.1.8` inside, but the internet sees the router's public address (NAT). Every device at home shares it.
+- IPv6: no NAT. `curl -6` should print the same `2401:...` address the Dell has itself. Every device has its own public IPv6, and only the router's IPv6 firewall stands between it and the internet. One more reason for Lesson 5.
+- CGNAT check: the router's status page shows its WAN (internet-side) IPv4. Same as `curl -4` = a real public IPv4, port forwarding can work later. In `100.64.x.x`–`100.127.x.x` (or another private range) = CGNAT or double NAT: inbound IPv4 from the internet is impossible, and remote access needs something like Tailscale or a tunnel (Phase 5).
+- Public addresses go in my notes as `<public IPv4>`, never the real value.
+
+#### Part 5: The path
+
+```bash
+ip route get 8.8.8.8          # which route and source address the kernel would use
+ip neigh                      # Linux's ARP table: LAN neighbours, their MACs, state
+tracepath -n 8.8.8.8          # every hop to Google's DNS (-n = no name lookups)
+```
+
+- `ip route get 8.8.8.8` → `8.8.8.8 via 192.168.1.1 dev wlp3s0 src 192.168.1.8`: out via the router, over Wi-Fi, from my address.
+- `ip neigh` states: `REACHABLE` (confirmed recently), `STALE` (known, not checked lately), `FAILED` (no answer).
+- How tracing works: packets are sent with TTL 1, 2, 3... Each router that drops a packet at TTL 0 sends back an ICMP "time exceeded", revealing itself. Hop 1 = my router. A hop 2 in `100.64.x.x`–`100.127.x.x` is a CGNAT hint.
+- `no reply` lines = routers that don't answer tracing. Normal.
+- `traceroute` (`sudo apt install traceroute`) is the classic tool. Windows has `tracert -d 8.8.8.8` (works from Git Bash).
+
+#### Part 6: HTTP from the terminal
+
+```bash
+curl -I https://google.com        # headers only: HTTP/2 301, location: https://www.google.com/
+curl -IL https://google.com       # -L = follow redirects to the final answer
+curl -sv -o /dev/null https://google.com 2>&1 | grep -E "Established connection|Connected to|SSL connection|subject:|issuer:|< HTTP"
+curl -s -o /dev/null -w "dns %{time_namelookup}s  connect %{time_connect}s  tls %{time_appconnect}s  first byte %{time_starttransfer}s  total %{time_total}s\n" https://google.com
+```
+
+- `-I` = a HEAD request (headers, no body). `-v` = verbose: the connection, TLS and headers. `-o /dev/null` = throw the body away. `-s` = no progress bar.
+- `-v` lines: `Connected to google.com (<ip>) port 443` (TCP), `SSL connection using TLSv1.3` (encryption agreed), `subject:` / `issuer:` (who the certificate belongs to, and who vouches for it), `< HTTP/2 301` (the answer).
+- `-w` timings, each one cumulative: DNS lookup → TCP connected → TLS done → total. The same phases happen for every request my API will ever serve.
+- Status codes: `2xx` success, `3xx` redirect, `4xx` client error (`404` not found, `401` not logged in), `5xx` server error.
+
+#### My round 1 results (Dec 12)
+
+What Parts 1–3 were for, in one picture (see doubt #23):
+
+```text
+The Dell = a building at 192.168.1.8
+Ports    = numbered doors
+A listening program = someone waiting behind a door
+ss -tulpn = walk the corridor, note every door with someone behind it
+0.0.0.0 / [::]        = the door opens onto the street (the Wi-Fi)
+127.0.0.1 / 127.0.0.53 = an inside door, only reachable from inside the building
+nc -l 5000           = I stood behind door 5000 myself
+nc localhost 5000    = knocking from inside the building
+the Acer test        = knocking from the street
+```
+
+Part 1, the ladder: all four steps worked.
+
+| Step | Result | Notes |
+|---|---|---|
+| `ping 192.168.1.1` | 3/3, 31 / 3 / 6 ms | First reply slower: Wi-Fi waking up from power saving, plus the ARP lookup |
+| `ping 8.8.8.8` | 3/3, 18–72 ms, `ttl=118` | The internet works. `118` = ~10 routers away if Google starts at 128. |
+| `ping google.com` | 3/3 over IPv6 (`2404:6800:...`), `ttl=116` | DNS works. Linux prefers IPv6 when the network has it. The reply name `tzdelb-...1e100.net`: `1e100.net` is Google's server domain, `del` probably Delhi. |
+| `curl -I https://google.com` | `HTTP/2 301`, `location: https://www.google.com/` | A redirect to the `www` name. `alt-svc: h3=":443"` = Google also offers HTTP/3, which runs over UDP. |
+
+Part 2, DNS:
+
+```text
+/etc/resolv.conf     nameserver 127.0.0.53     <- programs ask the local resolver
+resolvectl status    DNS Servers: 192.168.1.1 fe80::...   <- the resolver asks the router (IPv4 and IPv6)
+dig #1  17:51:36   TTL 280   Query time 9 msec   SERVER 127.0.0.53 (UDP)
+dig #2  17:51:44   TTL 271   Query time 0 msec   SERVER 127.0.0.53 (UDP)
+dig #3  17:52:03   TTL 252   Query time 0 msec   SERVER 127.0.0.53 (TCP)
+```
+
+- The TTL fell by exactly the seconds that passed (8 s: 280 → 271, 27 s: 280 → 252). That's a cached answer ageing. When it reaches 0, the resolver asks again.
+- `0 msec` = answered from the Dell's own memory, no network at all. `9 msec` = it went at least as far as the router.
+- Google's TTL is 300. `280` on the first `dig` = something (the earlier `ping`) had already looked it up 20 s before.
+- `+tcp` only changed the hop between `dig` and the local resolver. The answer still came from the cache.
+- `getent hosts google.com` gave 4 IPv6 addresses, different from the one `ping` used: Google hands out many addresses to spread the load.
+- `DNSSEC=no/unsupported`: no cryptographic check of DNS answers on this network. Normal at home.
+
+Part 3, `sudo ss -tulpn`:
+
+| Proto | Local address:port | Program | Reachable from |
+|---|---|---|---|
+| tcp + udp | `127.0.0.53%lo:53`, `127.0.0.54:53` | `systemd-resolve` (the DNS resolver) | The Dell only |
+| udp | `127.0.0.1:323`, `[::1]:323` | `chronyd` (clock sync's control port) | The Dell only |
+| udp | `192.168.1.8%wlp3s0:68` | `systemd-network` (DHCP client, IPv4) | Only the router's DHCP replies (server port 67) |
+| udp | `[fe80::...]%wlp3s0:546` | `systemd-network` (DHCPv6 client) | Only the router's DHCPv6 replies (server port 547) |
+| tcp | `0.0.0.0:22`, `[::]:22` | `sshd` + `systemd` | The whole network |
+
+- Only port 22 faces the network. That's the Dell's whole attack surface.
+- `sshd` and `systemd` both on port 22: systemd opened the socket at boot (socket activation). When the first connection came in, it started `ssh.service` and handed sshd a copy of the open socket, so now both hold it.
+- `%lo`, `%wlp3s0` = bound to that one interface only.
+- `Send-Q` on a `LISTEN` line = the backlog: how many not-yet-accepted connections may queue. `4096` for sshd, `1` for `nc`.
+
+The `nc` experiment:
+
+```text
+window 1:  nc -l 5000                        <- waiting behind door 5000
+window 2:  sudo ss -tlnp | grep 5000         LISTEN 0.0.0.0:5000 ... ("nc",pid=2335)
+window 2:  nc localhost 5000  -> typed "hello world", "machine"   -> appeared in window 1
+window 2:  nc localhost 5000  -> returned at once, nothing printed  <- nobody behind the door anymore
+curl -v telnet://192.168.1.8:5000  (on the Dell)  -> Connection refused (no nc running), later Established
+```
+
+- `nc -l` serves one connection, then exits. Restart it before each test.
+- `nc` to a closed port exits silently (exit code 1). `nc -v` or `curl -v telnet://` says it out loud: `Connection refused` = the machine answered, but nobody listens on that port. Compare `Connection timed out` = no answer at all (machine off, or a firewall silently dropping).
+- Connecting to `192.168.1.8` from the Dell itself never leaves the Dell (the kernel delivers it internally), so it doesn't prove the network can reach it.
+- Still to do: the knock from the street. Dell: `nc -l 5000`. Acer, Git Bash (its `curl` has `telnet`): `curl -v telnet://192.168.1.8:5000`, type a line, Enter: it appears on the Dell. A tiny two-machine chat. `Ctrl + C` ends it.
+
+Job control (I pressed `Ctrl + Z` on `curl` by accident):
+
+| Key / command | What it does |
+|---|---|
+| `Ctrl + C` | Stop (end) the running program |
+| `Ctrl + Z` | Pause it and get the prompt back: `[1]+ Stopped curl ...`. It still exists, frozen. |
+| `jobs` | List paused and background programs, numbered `[1]`, `[2]`... |
+| `fg` / `fg %1` | Bring it back to the front (then `Ctrl + C` to end it) |
+| `bg %1` | Let it keep running in the background |
+| `kill %1` | End job 1 |
+| `command &` | Start a program in the background directly |
+
+Logging out with paused jobs: bash says `There are stopped jobs.` once. A second `exit` ends them.
+
+- Jobs belong to one shell. A new login (or the terminal restarting: Kiro printed `History restored`) = a new shell, so `jobs` is empty there. The paused `curl` ended with its old SSH session.
+
+Round 1, second try (Dec 12, 18:33):
+
+```text
+Dell:  curl -v telnet://192.168.1.8:5000   -> Connection refused, after 0 ms     (nc not running)
+Dell:  nc -l 5000   -> lines appeared, then Ctrl + C
+       (exit)
+Acer:  curl -v telnet://192.168.1.8:5000
+       * connect to 192.168.1.8 port 5000 from 0.0.0.0 port 51982 failed: Connection refused
+       * Failed to connect to 192.168.1.8:5000 after 2518 ms
+```
+
+- The knock from the street reached the Dell, and the Dell's kernel answered "nobody behind this door" (a TCP reset). That's proof nothing guards the entrance yet: a firewall that drops packets would give `Connection timed out` instead.
+- 2518 ms on the Acer vs 0 ms on the Dell: Windows retries a refused connection a couple of times before reporting it. Linux reports it at once.
+- `from 0.0.0.0 port 51982`: the connection never got far enough to settle on a local address, so curl shows the wildcard.
+- Lines typed in the `nc -l` window always show up there, because the terminal echoes my own keys. They only prove a connection if they were typed on the other end.
+- Still missing: the successful knock. It needs both at once: `nc -l 5000` running in one window (`ssh dell`) while the Acer's `curl` runs in a second Git Bash window. In the first try I closed nc before running curl.
+
+Side note: updates went from 40 to 6 (the login banner on Dec 12, 18:33), and the banner now says `*** System restart required ***`. Usually a new kernel. Which packages: `cat /var/run/reboot-required.pkgs`. The remaining 6: `apt list --upgradable`. They're often "phased" updates, which Ubuntu rolls out to machines gradually on purpose.
+- Why bother, when the old private key is gone? Every line in `authorized_keys` is a way in. A copy of the old key could exist somewhere (a backup, another folder). Keep only keys that are in use.
+
+### `Saving key "$env:ACER\\.ssh\\id_ed25519_dell" failed: No such file or directory`
+
+- Typed in Command Prompt (`C:\Users\ACER>`): `ssh-keygen -t ed25519 -f $env:ACER\.ssh\id_ed25519_dell -C "acer-to-dell"`.
+- Cause 1: `$env:...` is PowerShell syntax. cmd doesn't know it, so it passed the text `$env:ACER\.ssh\...` to ssh-keygen unchanged. ssh-keygen treated it as a folder called `$env:ACER` inside `C:\Users\ACER`, which doesn't exist.
+- Cause 2: `USERPROFILE` had been replaced with `ACER`. `USERPROFILE` is the variable's real name. There's no variable called `ACER`, even in PowerShell.
+- Nothing was saved or overwritten. The Dell key from Dec 3 was already there.
+- Fix: use the right shell's syntax (table in Lesson 2, Step 1), or the full path `C:\Users\ACER\.ssh\...`, which works everywhere.
+- Lesson: check the prompt before pasting. `PS` in front = PowerShell.
+
+Same mistake in PowerShell: `scp $env:ACER\.ssh\id_ed25519_dell.pub ...` (from `E:\study material\Linux`) gave `scp.exe: stat local "/.ssh/id_ed25519_dell.pub": No such file or directory`.
+- An environment variable that doesn't exist is silently empty. No error. `$env:ACER\.ssh\...` became `\.ssh\...`.
+- A path starting with `\` means "the root of the current drive". I was on `E:`, so scp looked for `E:\.ssh\id_ed25519_dell.pub`.
+- `stat local` = scp couldn't look up the local (Acer-side) file.which Ubuntu rolls out to machines gradually on purpose.
+
+#### My round 2 results (Dec 12)
+
+Part 4, public vs private (real addresses replaced with placeholders: this repo is public):
+
+| Where | What it showed | Meaning |
+|---|---|---|
+| Router status page, WAN | Encapsulation `PPPoE`, IP `100.6.x.x`, mask `255.255.255.255`, gateway `10.240.x.x`, Airtel DNS servers, own IPv6 | The router's address on the ISP's side |
+| `curl -4 ifconfig.me` | `223.x.x.x` | What the internet sees |
+| `curl -6 ifconfig.me` | The Dell's own `2401:...:66e3` | IPv6: no NAT at all |
+
+- Router WAN ≠ what the internet sees = CGNAT. Airtel puts my router inside its own private network and translates again before the internet. Confirmed by the gateway `10.240.x.x` (a private address) and by `tracepath` hop 2.
+- `100.6.x.x` isn't in the official shared range (`100.64`–`100.127`). ISPs sometimes use other unannounced space internally. The decisive test is the comparison, not the range.
+- Consequences:
+  - Nobody on the internet can open an IPv4 connection to the Dell. Router port forwarding can't change that. Good for safety, a blocker for hosting.
+  - IPv6 is different: the Dell has its own public address. Whether the internet can reach it depends only on the router's IPv6 firewall, which I haven't tested. The Dell's own firewall (Lesson 5) protects it either way.
+  - Remote access from outside (office): Tailscale, which only makes outgoing connections (doubt #17). Public websites later (Phase 5): a tunnel such as Cloudflare Tunnel, IPv6 only, or a paid static IPv4 from Airtel.
+- PPPoE (Point-to-Point Protocol over Ethernet): the router logs in to Airtel with a username and password, like dial-up did. The PPP username is my Airtel account ID: private, never in notes or screenshots.
+- Mask `255.255.255.255` = a point-to-point link: just the router and Airtel's gateway, no neighbours.
+- My IPv6 address ends in `xxxx:xxff:fexx:xxxx` (real value kept out of the repo). The `ff:fe` in the middle gives it away: it's EUI-64, built from the Wi-Fi MAC (the MAC split in half, `ff:fe` inserted, one bit flipped). So every website the Dell talks to over IPv6 can see its MAC. The Acer shows a "Temporary IPv6 Address" because Windows uses privacy extensions: extra random addresses for outgoing traffic. The Linux equivalent in netplan: `ipv6-privacy: true` under the interface. Optional.
+
+Part 5, the path:
+
+```text
+ip route get 8.8.8.8  ->  8.8.8.8 via 192.168.1.1 dev wlp3s0 src 192.168.1.8 uid 1000 cache
+ip neigh
+192.168.1.1                 dev wlp3s0 lladdr <router MAC>  STALE
+192.168.1.12                dev wlp3s0 lladdr <Acer MAC>    REACHABLE
+fe80::<router>              dev wlp3s0 lladdr <router MAC>  router STALE
+tracepath -n 8.8.8.8
+ 1?: [LOCALHOST]                pmtu 1500
+ 1:  192.168.1.1                 6.3 ms
+ 2:  192.168.1.1                 3.1 ms  pmtu 1480
+ 2:  10.240.x.x                 10.1 ms
+ 3:  no reply
+ 4:  125.16.191.65             126.9 ms  asymm 3
+ 5:  116.119.52.34              14.0 ms  asymm 4
+ 6:  72.14.243.0                16.0 ms  asymm 5
+ 7:  send failed
+     Resume: pmtu 1480
+```
+
+| Hop | Who | Notes |
+|---|---|---|
+| 1 | My router | |
+| 2 (twice) | Router again, then Airtel's gateway (`10.240.x.x`, private) | The router's second line = "this packet is too big for the next link". tracepath retried with 1480 bytes. |
+| 3 | No reply | Probably Airtel's CGNAT box. Many routers don't answer these probes. |
+| 4–5 | Airtel's public backbone | `126 ms` at hop 4 but `14 ms` at hop 5: routers treat replying to probes as low priority. A single slow hop doesn't mean slow traffic, only a slow answer. |
+| 6 | `72.14.x.x` = Google's network | Entered Google ~16 ms from home |
+| 7 | `send failed` | The trace stopped before 8.8.8.8 itself. Google's internal routers usually stay silent. The path works: `ping 8.8.8.8` replied in round 1. |
+
+- MTU = the biggest packet a link carries. 1500 on Wi-Fi and Ethernet, 1480 past my router: PPPoE and Airtel's setup add their own header to each packet, leaving less room. Linux found that out by itself (path MTU discovery) and remembers it per destination.
+- `asymm 3`: the reply came back over a different number of hops than the probe went out. Internet paths often differ in each direction.
+- `ip route get ... uid 1000 cache`: routes can depend on the user, and `cache` = the answer is also stored in the kernel's route cache.
+- `ip neigh`: the router's IPv4 and IPv6 entries share one MAC (same box). The Acer is `REACHABLE` because we talked moments ago, the router `STALE` (known, not re-checked lately).
+
+Part 6, HTTPS:
+
+```text
+* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519MLKEM768 / id-ecPublicKey
+*   subject: CN=*.google.com
+*   issuer: C=US; O=Google Trust Services; CN=WE2
+< HTTP/2 301
+dns 0.000967s  connect 0.013610s  tls 0.032456s  total 0.115209s
+```
+
+| Part | Meaning |
+|---|---|
+| `TLSv1.3` | The newest version of TLS, the encryption under HTTPS |
+| `TLS_AES_256_GCM_SHA384` | The cipher suite: AES-256 in GCM mode encrypts the data, SHA-384 helps derive the keys |
+| `X25519MLKEM768` | Key exchange: classic X25519 combined with ML-KEM-768, a post-quantum algorithm (NIST standard FIPS 203). Protects today's traffic against someone recording it now and decrypting it with a quantum computer later. |
+| `id-ecPublicKey` | The certificate's key is an elliptic-curve key |
+| `subject: CN=*.google.com` | Who the certificate belongs to. `*` = a wildcard: any name one level under google.com. |
+| `issuer: ... Google Trust Services; CN=WE2` | Who vouches for it: Google's own certificate authority (CA), intermediate "WE2". The Dell trusts it because the chain ends at a root CA in `/etc/ssl/certs` (package `ca-certificates`). In Phase 5 my own sites get certificates from Let's Encrypt the same way. |
+
+Timings (cumulative, each counted from the start):
+
+| Stage | Done at | Took |
+|---|---|---|
+| DNS | 1 ms | 1 ms: cached |
+| TCP connected | 13.6 ms | ~12.6 ms: one round trip (SYN, SYN-ACK) |
+| TLS done | 32.5 ms | ~19 ms: TLS 1.3 needs one round trip plus the crypto |
+| Total | 115 ms | ~83 ms more: Google preparing and sending the answer |
+
+- Add `%{time_starttransfer}` to see when the first byte of the answer arrived (TTFB, time to first byte). For my own API later, a big gap between TLS and first byte = my code is slow, not the network.
+- No `Connected to` line: newer curl prints `Established connection to ...` instead (same as in the `nc` test). Grep for both.
+- Check a variable before using it: `echo $env:ACER` prints nothing, `echo $env:USERPROFILE` prints `C:\Users\ACER`. Linux is the same: `echo $NOPE` prints an empty line.
+- Fix: the full path, `scp C:\Users\ACER\.ssh\id_ed25519_dell.pub atrocity@192.168.1.11:acer-to-dell.pub`.
+- `>>` on the next line = PowerShell thought the command wasn't finished (often an invisible extra character from copy-paste). `Enter` runs it, `Ctrl + C` cancels it.
+
+### `'C:\Users\ACER\.ssh' is not recognized as an internal or external command`
+
+- Typed `C:\Users\ACER\.ssh` on its own, in an admin cmd window (`C:\Windows\System32>`).
+- Cause: a path is a place, not a command. cmd tried to run it as a program.
+- Fix: `cd C:\Users\ACER\.ssh` to go there, `dir` to list it. For Lesson 2 there's no need to go there at all: the commands use the full path.
+- Linux does the same: typing `/etc` gives `bash: /etc: Is a directory`.
 
 ### `Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)`
 
@@ -2833,6 +6542,180 @@ journalctl -u apt-daily -n 5 --no-pager                         # newest lines: 
 - ASPM policy is `[default]`: Linux keeps whatever ASPM settings the BIOS chose. So the ASPM test (Step 2) is worth running, while the errors are still flowing.
 - Boot of Nov 23, 20:09: no AER lines at `err` priority (`journalctl -b -p err` showed only KHO, SGX and a wait-online timeout). Looks like one of the clean boots. Count with `journalctl -k -b | grep -c "AER"` to add it to the table.
 - Status: diagnosing. Next: check the severity and ASPM state (Step 1), test ASPM live (Step 2), then add a GRUB boot option (Step 3).
+
+### Typed a passphrase by mistake in `ssh-keygen`
+
+- Seen: Phase 2, Lesson 2, Step 1 (Dec 3). Typed something at `Enter passphrase (empty for no passphrase):` without meaning to.
+- Meaning: not an error. The passphrase encrypts the private key file and never leaves the Acer. Step 1 asks for one anyway.
+- Check: `ssh-keygen -y -f $env:USERPROFILE\.ssh\id_ed25519_dell`. `ssh-ed25519 AAAA...` = I remember it. `incorrect passphrase supplied to decrypt private key` = I don't.
+- Remember it: keep it (Step 4's agent means typing it about once), or change or remove it with `ssh-keygen -p -f $env:USERPROFILE\.ssh\id_ed25519_dell`.
+- Forgot it: it can't be recovered. Make the key again (Step 1, `y` to `Overwrite`, because it names `id_ed25519_dell` and the key isn't on the Dell yet). Details in doubt #18.
+- Status: solved (Dec 8). Key made again without a passphrase. See "SSH asks for the key passphrase, then for the password anyway".
+
+### `ssh atrocity@192.168.1.11`: Connection timed out
+
+- Seen: SSH from the Acer timed out. `ping 192.168.1.11` → `Request timed out`.
+- Checked from the Acer (Kiro): the Acer was on the home Wi-Fi (`192.168.1.4`), so the network was fine. A ping sweep plus `arp -a` found a device with the Dell's MAC prefix (`10-5b-ad-...`) at `192.168.1.8`. It answered ping with `TTL=64` (Linux), and port 22 greeted with `SSH-2.0-OpenSSH_10.2p1 Ubuntu`.
+- Cause: DHCP moved the Dell back from `.11` to `.8`. `.11` now belongs to another device on the LAN (a random-looking MAC, probably a phone).
+- Fix: `ssh atrocity@192.168.1.8`, and change `HostName` in `~/.ssh/config` to `192.168.1.8` so `ssh dell` works again. Confirm the fingerprint (`SHA256:uKb8...rXWE`) on the first login to the new address.
+- Lasting fix: DHCP reservation in the router (Lesson 3).
+- Status: _fill in after logging in_
+
+### `[UFW BLOCK]` from `192.168.1.13` to the router (`DST=192.168.1.1`)
+
+- Seen (Dec 23, kernel log, first minutes after a boot), MACs left out:
+
+```text
+[   46.108668] [UFW BLOCK] IN=wlp3s0 OUT= MAC=<dell-mac>:<sender-mac>:08:00 SRC=192.168.1.13 DST=192.168.1.1 LEN=514 TOS=0x00 PREC=0x00 TTL=64 ID=53203 DF PROTO=UDP SPT=35093 DPT=50604 LEN=494
+```
+
+  The same again at 89 s and 139 s after boot, each time with new random ports. Mixed in with them: the router's IGMP noise (Lesson 5), and one boot message, `input: PS/2 Generic Mouse as /devices/platform/i8042/serio1/input/input6`. That's the kernel finding the touchpad on `i8042`, the laptop's built-in keyboard/touchpad controller. Harmless, every boot.
+
+| Field | Meaning |
+|---|---|
+| `SRC=192.168.1.13` | Another device on the Wi-Fi. Not the Acer (`.12`), not the Dell (`.8`). |
+| `TTL=64` | Not Windows (128): Linux, Android, Apple or an embedded gadget |
+| `DST=192.168.1.1` | Meant for the router |
+| `MAC=` bytes 1–6 | Who the frame was handed to: the Dell's Wi-Fi card (`10:5b:ad:...`) |
+| `MAC=` bytes 7–12 | Who sent it. Prefix `48:5c:2c` = Earda Technologies, a maker of Wi-Fi modules for smart-home products (smart plugs and the like). It's the factory MAC (phones usually use a random one per network), so probably not a phone. |
+| `SPT` / `DPT` | Random high ports on both sides |
+| `LEN=514` / `LEN=494` | The whole IP packet / its UDP part (8-byte header + 486 bytes of data) |
+| `OUT=` (empty) | The Dell didn't pass it on |
+
+- Meaning: on a LAN, frames are delivered by MAC. To reach `192.168.1.1`, device `.13` looks up the router's MAC in its ARP table (what `ip neigh` shows on Linux). It has the Dell's MAC written there, so its packets for the router land on the Dell.
+- What the Dell does with them: nothing. It isn't a router (IP forwarding off: `disabled (routed)` in `ufw status verbose`). UFW's built-in `ufw-not-local` chain (`/etc/ufw/before.rules`) drops packets addressed to another machine, and logs them.
+- Likely cause: a stale or wrong ARP entry on that device, or a quirk in the router's Wi-Fi. It doesn't fit an attack: ARP spoofing points the router's IP at the attacker's own MAC, to read the traffic. Pointing it at the Dell gains nobody anything.
+- Harm: none to the Dell. That device loses some packets meant for the router.
+- First seen Dec 23. The Dec 18 firewall test showed only the IGMP noise.
+- Don't add a UFW rule for it: the Dell has no use for packets meant for the router.
+- Checks:
+
+```bash
+journalctl -k -b | grep 'UFW BLOCK' | grep -v 'PROTO=2' | tail -n 5   # this boot's blocks, IGMP noise hidden
+sudo iptables -L ufw-not-local -v -n                                   # the chain's rules, with counters
+```
+
+  - Router page (`http://192.168.1.1`) → connected devices / DHCP clients: which device is `.13`?
+  - `ufw-not-local` rows: three `RETURN`s (packets for the Dell, multicast, broadcast: those go on to the normal rules), the logging row (`limit: avg 3/min burst 10`), then `DROP`. `pkts` on the `DROP` row = packets thrown away since boot.
+  - UFW's logging is rate-limited (about 3 lines a minute after a first burst of 10), so the log is a sample. The counters count every packet.
+  - Optional: restart that device. That empties its ARP table. If the lines stop, that was it.
+- Status: open. To fill in: which device `.13` is, and the `DROP` count.
+
+Sources: [OUI lookup for 48:5C:2C](https://aruljohn.com/mac/485C2C), [Earda FAQ](https://www.eardatek.com/faq.html).
+
+### `sudo reboot` and `sudo poweroff` get stuck
+
+- Seen (Dec 23): both hang. Also, someone had unplugged the charger while the Dell was running (when exactly: to fill in).
+- Is the unplug to blame? Probably not:
+  - On a laptop, pulling the charger switches to battery. Nothing happens until the battery is empty: roughly 4 hours at ~5 W idle with the 80% charge limit.
+  - An empty battery = a power cut. ext4 keeps its own journal (a log of changes in progress, not the same thing as `journalctl`), so the next boot tidies up. The last few seconds of writes can be lost. The hardware isn't harmed, and it doesn't normally make later shutdowns hang.
+  - The real risk of a power cut, or of holding the power button: cutting an update off halfway. `dpkg --audit` checks for that.
+- Where shutdown can stop (the last lines on the Dell's screen):
+
+| Last thing on screen | Where it's stuck | Safe move |
+|---|---|---|
+| `A stop job is running for <name> (1min 10s / 1min 30s)` | A service won't stop. systemd waits up to 90 s per service, then kills it and carries on. | Wait for the countdown |
+| `A stop job is running for Unattended Upgrades Shutdown (... / 30min)` | An automatic update is finishing. Its unit file allows 30 minutes (`TimeoutStopSec=1800`, see `systemctl cat unattended-upgrades`). | Wait. Never force it off: a cut-off update can leave packages half-installed. |
+| `reboot: Restarting system` / `reboot: Power down` | Linux has finished and every disk is already unmounted. The hardware didn't restart / switch off. | Hold the power button ~10 s |
+| A frozen `[  OK  ]` line, nothing for 5+ minutes | The last steps in between: unmounting disks, or a driver shutting its device down | Photo, then hold the power button |
+
+- Checks after the next boot:
+
+```bash
+journalctl --list-boots | tail -n 4      # last 4 boots, first and last log time of each
+journalctl -b -1 -n 40 --no-pager        # the previous boot's last 40 lines: what it was doing when it stopped
+journalctl -k -b | grep -i ext4          # "recovery complete" = tidied up after an unclean stop (normal). "error" = a problem.
+dpkg --audit                             # half-installed packages. No output = fine.
+upower -b | grep -E "state|percentage"   # charging / pending-charge / fully-charged = charger in. discharging = not.
+```
+
+  - The stuck boot further back than `-1`? Use its `IDX` from `--list-boots`.
+  - The journal stops writing just before the very end of shutdown, so the last steps only ever show on the screen. Watch one reboot with the lid open (`Shift` wakes the screen) and photograph where it stops.
+- Lead, only if the screen ends at `reboot: Restarting system`: a similar Ubuntu 26.04 report (Nov 2026) where reboot hung after `apt upgrade` and the kernel option `reboot=pci,force` fixed it. Testable without GRUB, until the next boot: `echo pci | sudo tee /sys/kernel/reboot/type`, `echo 1 | sudo tee /sys/kernel/reboot/force`, then `sudo reboot`.
+- Update (Dec 23, screen during a "reboot"): it isn't a slow shutdown. The kernel crashed, and kdump took over.
+
+```text
+[ ...] Code: ... <0b> 07 31 d2 31 f6 31 ff c3 ...      <- the tail of a crash report (an "oops")
+[ ...] RSP: ... RAX: ... CR2: ffffcd71c1280000         <- CPU registers. CR2 = the address it failed to read
+[ ...] note: (udev-worker)[589] exited with irqs disabled
+       Job kdump-tools-dump.service/start running (11s / no limit)
+       kdump-tools[849]: * kdump-tools: saved vmcore in /var/crash/202612231909
+       Job kdump-tools-dump.service/start running (1min 31s / no limit)   <- stuck here
+```
+
+| Term | Meaning |
+|---|---|
+| Oops | The kernel hit a bug in itself or a driver. The report names the function (`RIP:` line) and the chain of calls that led there (`Call Trace:`). Those lines scrolled off the screen; only the register dump at the end was visible. |
+| Kernel panic | A crash the kernel can't continue from. Normally the machine just freezes. |
+| kdump | Ubuntu Server (on by default since 24.10) keeps a small second kernel loaded in reserved RAM. When the main kernel panics, it starts that one, which saves the crashed memory (`vmcore`) and its last messages (`dmesg.<date>`) to `/var/crash/<date>/`, then reboots. |
+| `udev-worker` | The process that loads drivers for hardware as it's found. An oops there = a driver crashed while starting up. |
+| `no limit` | That job has no timeout, so waiting doesn't help. |
+
+- So the "stuck reboot" was: main kernel crashes (Dec 23, 19:09) → kdump kernel starts, saves the dump → a driver oopses in the kdump kernel too, and it never finishes rebooting. The dump was already saved, so holding the power button was safe.
+- Read the crash, after a normal boot:
+
+```bash
+ls -l /var/crash/                                            # one folder per crash, named by date and time
+sudo ls -l /var/crash/202612231909/                          # dmesg.<date> (text) and dump.<date> (the memory image)
+sudo tail -n 80 /var/crash/202612231909/dmesg.202612231909   # the crashed kernel's last messages: BUG / Oops / RIP / Call Trace / panic
+```
+
+  - No `dmesg.*` file? Pull the messages out of the dump: `sudo makedumpfile --dump-dmesg /var/crash/202612231909/dump.202612231909 ~/crash-dmesg.txt`, then `tail -n 80 ~/crash-dmesg.txt`.
+  - The dumps can be hundreds of MB each. Delete them once the cause is found.
+- Stuck at `kdump-tools-dump.service ... (no limit)`: it never moves on by itself. Hold the power button ~10 s, then press it again to start.
+- If every boot crashes into kdump again: start the previous kernel. Tap `Esc` right after the Dell logo to show the GRUB menu (UEFI machine), then "Advanced options for Ubuntu" → the second, older kernel (not "recovery mode"). Tapped too often and got a `grub>` prompt? Type `normal` and `Enter`. `uname -r` afterwards shows which kernel is running.
+- After the forced restart (Dec 23), `ssh dell` worked. `cat /proc/cmdline`:
+
+```text
+BOOT_IMAGE=/vmlinuz-7.0.0-56-generic root=/dev/mapper/ubuntu--vg-ubuntu--lv ro crashkernel=2G-4G:320M,4G-32G:512M,...
+```
+
+  - `vmlinuz-7.0.0-56-generic` = the kernel file that booted. Normal kernel, no `reset_devices` (that one marks the kdump kernel).
+  - `root=/dev/mapper/ubuntu--vg-ubuntu--lv ro` = where `/` lives (my LVM volume), mounted read-only first, then switched to read-write once the disk check is done.
+  - `crashkernel=...,4G-32G:512M,...` = RAM held back for the kdump kernel, by size of RAM. With 8 GB the rule `4G-32G:512M` applies: 512 MB the normal system never uses. Matters for the Phase 3 RAM budget.
+- Crash report found (Dec 23, 19:22). One crash folder (`202612231909`, 135 MB dump + 100 KB dmesg) plus `linux-image-7.0.0-56-generic-202612231909.crash` (Ubuntu's bug-report copy). The end of `dmesg.202612231909`:
+
+```text
+[    8.298298] Call Trace:
+[    8.298301]  ? nv50_instobj_rd32+0x15/0x20 [nouveau]
+[    8.298456]  gp102_acr_wpr_patch+0xc5/0x1f0 [nouveau]
+[    8.298565]  nvkm_acr_oneinit+0x404/0x690 [nouveau]
+...
+[    8.300323]  nouveau_drm_probe+0xc8/0x1f0 [nouveau]
+...
+[    8.300777]  load_module+0x855/0x960
+[    8.300966] CR2: ffffc9d381900000
+```
+
+- Reading it:
+  - Read the Call Trace bottom-up: a module was being loaded (`load_module`), it probed a PCI device (`nouveau_drm_probe`), and crashed inside `gp102_acr_wpr_patch` → `nv50_instobj_rd32` (a read from the graphics card's memory). `[nouveau]` = the module each function belongs to.
+  - `nouveau` = the open-source driver for NVIDIA graphics cards. So the Dell has an NVIDIA GPU next to the Intel one (`i915`). `gp102_...` = code for NVIDIA's Pascal generation.
+  - `[    8.29...]` = 8 s after boot. The crash happens while starting up, not while shutting down. "Stuck at reboot" = the shutdown worked, the next boot crashed at 8 s, kdump caught it, and kdump's own kernel then hung.
+  - Not the unplug, not failing hardware: a driver bug, in the kernel that came with the updates (`7.0.0-56`). It doesn't hit every boot (the 19:18 boot came up fine).
+  - A headless server never uses the NVIDIA card. The screen is driven by the Intel GPU. So the fix is to stop `nouveau` loading at all.
+- Fix: the kernel option `modprobe.blacklist=nouveau` (same GRUB routine as the AER Step 3):
+
+```bash
+lspci -nn | grep -iE "vga|3d"             # look first: Intel + NVIDIA lines
+lsmod | grep nouveau                      # is it loaded in this boot?
+grep CMDLINE /etc/default/grub
+sudo cp /etc/default/grub /etc/default/grub.bak
+sudo nano /etc/default/grub               # GRUB_CMDLINE_LINUX_DEFAULT="modprobe.blacklist=nouveau"
+sudo update-grub
+sudo reboot
+cat /proc/cmdline                         # modprobe.blacklist=nouveau listed
+lsmod | grep nouveau                      # no output = not loaded
+```
+
+  - `modprobe.blacklist=<module>`: the kernel passes it to the module loader, which then refuses to load that module at boot. Works without rebuilding the initramfs.
+  - Undo: `sudo cp /etc/default/grub.bak /etc/default/grub`, `sudo update-grub`, `sudo reboot`.
+- Applied (Dec 23, ~19:30): `lspci` → `00:02.0 Intel UHD Graphics 620` and `01:00.0 3D controller: NVIDIA GP108M [GeForce MX150]`. `nouveau` was loaded. Edited `/etc/default/grub` with `vi` (not checked with `grep` afterwards), `update-grub` found two kernels: `7.0.0-56` (new) and `7.0.0-48` (previous). Then `sudo reboot` → stuck again.
+- One-time boot option from the GRUB menu, if the saved setting doesn't take: `Esc` after the Dell logo → highlight the first Ubuntu entry → `e` → go to the line starting with `linux /vmlinuz-...` → add ` modprobe.blacklist=nouveau` at its end → `Ctrl + X` (or `F10`) to boot. Only this boot, nothing is saved.
+- Dec 23: booted fine from the Dell `F12` menu → Ubuntu, without the GRUB menu (`Esc` didn't bring it up). Not yet proof: the crash only hits some boots. Proof = `modprobe.blacklist=nouveau` in `/proc/cmdline` and nothing from `lsmod | grep nouveau`.
+- Confirmed (Dec 23): `/proc/cmdline` lists `modprobe.blacklist=nouveau`, `/etc/default/grub` has `GRUB_CMDLINE_LINUX_DEFAULT="modprobe.blacklist=nouveau"` (the `vi` edit did save), and `lsmod | grep nouveau` prints nothing. The NVIDIA driver no longer loads.
+- Status: fixed, reboot test to do. Reboot 3 times in a row: every one should come back with `ssh dell`. After that, delete the dump: `sudo rm -r /var/crash/202612231909`.
+
+Sources: [unattended-upgrades unit file (`TimeoutStopSec=1800`)](https://github.com/mvo5/unattended-upgrades/blob/master/debian/unattended-upgrades.service), [it waits up to 30 min at shutdown](https://unix.stackexchange.com/questions/596397/will-reboot-command-wait-for-unattended-upgrade-to-complete), [don't interrupt it](https://askubuntu.com/questions/1112009/18-04-a-stop-job-is-running-for-unattended-upgrades-shutdown), [Ubuntu 26.04 reboot hang, `reboot=pci,force`](https://discourse.ubuntu.com/t/reboot-hangs/91165).
 
 ---
 
