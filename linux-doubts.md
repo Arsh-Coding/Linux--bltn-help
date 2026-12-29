@@ -20,7 +20,6 @@ Questions I ask while learning, with the answers. Any new command from here also
 | 12 | 2026-11-22 | What does "heartbeat.service: Consumed 1.485s CPU time over 17min wall clock time, 3.4M memory peak" mean? | Phase 1 (services) |
 | 13 | 2026-11-22 | `touch api/server.js`: "No such file or directory" | Phase 1 (files, paths) |
 | 14 | 2026-11-24 | In `chmod u+x`, what does `u` stand for? | Phase 1 (permissions) |
-| 15 | 2026-11-28 | My umask is `0002`. What if it were `0001` or any other number? | Phase 1 (permissions) |
 | 15 | 2026-11-24 | What is `stat`? | Phase 1 (permissions) |
 | 16 | 2026-11-28 | My umask is `0002`. What if it were `0001` or any other number? | Phase 1 (permissions) |
 | 17 | 2026-11-30 | Can I SSH into the Dell from my office Wi-Fi if it's on? | Phase 2 (networking, SSH) |
@@ -349,6 +348,7 @@ Question: You asked whether I have somewhere to copy my files. Are you planning 
 Answer: No. Nothing is being formatted or deleted.
 
 - Kiro can't run anything on the Dell. It only sees what I paste and edits these notes on the Acer. Every command on the Dell is one I type myself.
+  - Update (Dec 10, Phase 2): no longer strictly true. The Acer's Dell key has no passphrase, so any program running as me on the Acer, Kiro included, could now log in with `ssh dell`. Kiro only does so when I ask. That's the trade-off of a key without a passphrase. Adding one (`ssh-keygen -p -f ~/.ssh/id_ed25519_dell`) closes it.
 - So far everything has been read-only: `lsblk`, `df`, `smartctl`, and mounting with `-o ro`. Nothing on `sda` has changed.
 - The "somewhere to copy" question was only about one of the options (B: copy off, then wipe). Keeping the disk exactly as it is (option A) is a perfectly good choice.
 
@@ -499,7 +499,9 @@ Question: The Dell's Wi-Fi MAC address was in my notes (inside the `altname` `wl
 
 Answer: Very little. A MAC address is a hardware ID, not a password.
 
-Where a MAC travels: only on the local network. Every router on the way to the internet swaps it for its own, so websites never see it. Nobody can reach or hack the Dell over the internet just by knowing it.
+Where a MAC travels: only on the local network. Every router on the way to the internet swaps it for its own, so over IPv4 websites never see it. Nobody can reach or hack the Dell over the internet just by knowing it.
+
+Correction (Phase 2, Lesson 3): IPv6 is the exception. `networkctl status wlp3s0` shows `IPv6 Address Generation Mode: eui64`, which builds the second half of the IPv6 address from the MAC. That address is public, so websites reached over IPv6 can see the MAC inside it. Check: `ip -6 addr show wlp3s0 scope global` has `ff:fe` in the middle. Fix: `ipv6-privacy: true` in netplan (Lesson 4).
 
 The small, real risks:
 
@@ -683,7 +685,7 @@ Seen before: the error `cp: cannot stat '...': No such file or directory`. `cp` 
 
 ---
 
-## 15. My umask is `0002`. What if it were `0001` or any other number?
+## 16. My umask is `0002`. What if it were `0001` or any other number?
 
 Question: `umask` printed `0002`. What would `0001`, or any other value, do?
 

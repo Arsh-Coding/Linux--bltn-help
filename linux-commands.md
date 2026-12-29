@@ -993,7 +993,7 @@ How to read my output:
 | `inet 192.168.1.8/24` | `wlp3s0` | IPv4 address. `/24` means the first 3 numbers are the network (`192.168.1.x`), so the LAN has up to 254 devices. Same as subnet mask `255.255.255.0`. |
 | `brd 192.168.1.255` | | Broadcast address: sends to every device on the LAN at once. |
 | `dynamic` + `valid_lft 83197sec` | | The router handed out this IP via DHCP. The lease lasts ~23 hours, then gets renewed. The IP can change. |
-| `inet6 2401:...` `scope global` | | A public IPv6 address. Reachable from the internet unless the router or a firewall blocks it. Don't post it publicly. |
+| `inet6 2401:...` `scope global` | | A public IPv6 address. Reachable from the internet unless the router or a firewall blocks it. Don't post it publicly. On my Dell it's EUI-64 (built from the MAC), so it also carries the MAC (see Phase 2, Lesson 3, Part 1). |
 | `inet6 fe80::...` `scope link` | | Link-local IPv6. Only works on the local network. Every interface gets one. |
 | `mtu 1500` | | Biggest packet size in bytes. 1500 is standard. |
 
@@ -1106,7 +1106,7 @@ Next tool: `htop` is a friendlier `top` with colours, mouse support and per-core
 | Model / BIOS | Dell Inspiron 7572, BIOS 1.11.0. UEFI boot, Secure Boot off, PTT (Intel's built-in TPM) on. `F12` at the Dell logo = one-time boot menu (pick a boot device, or BIOS Setup). |
 | Graphics | Intel UHD Graphics 620 (`00:02.0`, driver `i915`, drives the screen) + NVIDIA GeForce MX150 (`01:00.0`, GP108M, Pascal). The NVIDIA card is unused on a server, and its `nouveau` driver crashes at boot on kernel `7.0.0-56` (troubleshooting log), so it's being blocked with `modprobe.blacklist=nouveau` (Dec 23, to confirm). |
 | Network interface (Ethernet / Wi-Fi) | Wi-Fi `wlp3s0` in use (Qualcomm Atheros card, driver `ath10k_pci`). Ethernet `enp2s0` present, no cable. |
-| LAN IP | `192.168.1.8/24` (DHCP) |
+| LAN IP | `192.168.1.8/24` (DHCP: `.8` → `.11` on Nov 30 → back to `.8`) |
 | Battery health (`capacity`) | 64% of original. Charge limit set to 75–80%. Idle draw ~5 W. |
 
 The `Vulnerabilities:` section of `lscpu` lists known CPU security bugs (Spectre, Meltdown, etc.) and how the kernel works around them. Long lists like this are normal for an 8th-gen Intel chip. Nothing to do for a home lab.
@@ -1846,7 +1846,7 @@ systemctl status ssh.socket
 | `systemctl --failed` | `0 loaded units listed`: nothing has crashed. |
 | ModemManager | Stopped and disabled. `status` shows `inactive (dead)`. (`is-enabled` prints `disabled`, `is-active` prints `inactive`.) |
 | `journalctl -b -p err` | 3 errors: KHO and SGX harmless, the wait-online timeout came from `apt-daily-upgrade` (see troubleshooting log). |
-| `ssh.socket` | Not found: the OpenSSH server isn't installed. First task of Phase 2: `sudo apt install openssh-server`. |
+| `ssh.socket` | Reported "not found". Correction (Nov 30): `openssh-server` was installed all along. `sudo apt install openssh-server` said "already the newest version", and the journal shows `sshd` running on install day (Nov 20). The earlier check was probably a typo in the unit name. |
 
 #### Part 2: Build my own service
 
@@ -2192,7 +2192,7 @@ Permissions as numbers: `r` = 4, `w` = 2, `x` = 1. Add them up for each of user,
 | `umask` | The bits removed from every new file and folder (see below) |
 | `echo $PATH` | The folders the shell searches for commands |
 
-umask: new files start from `666` and new folders from `777`, and the umask bits are removed (removed, not subtracted: see doubt #15 for every value).
+umask: new files start from `666` and new folders from `777`, and the umask bits are removed (removed, not subtracted: see doubt #16 for every value).
 - `0002` → files `664` (`rw-rw-r--`), folders `775`. Ubuntu's usual default for normal users. Mine.
 - `0022` → files `644`, folders `755`. Classic default for root and services.
 - `0077` → files `600`, folders `700`. Fully private.
@@ -3041,11 +3041,11 @@ Undo: `sudo cp /etc/default/grub.bak /etc/default/grub`, `sudo update-grub`, `su
 
 ## Phase 2: Networking and SSH
 
-Not started. Things already found that we'll handle here:
+Goal: run the Dell without a monitor, keyboard or mouse, and manage everything from the Acer.
 
-- [ ] Install the SSH server (`ssh.socket` not found = not installed: `sudo apt install openssh-server`), then log in from the Acer: `ssh atrocity@192.168.1.8`
-- [ ] Give the Dell a fixed IP: reserve `192.168.1.8` for its Wi-Fi MAC address in the router (DHCP reservation)
-- [ ] Stop the laptop sleeping when the lid closes. By default `systemd-logind` suspends on lid close, which takes the server offline. Until then, keep the lid open.
+- [x] Install the SSH server (`ssh.socket` not found = not installed: `sudo apt install openssh-server`), then log in from the Acer: `ssh atrocity@192.168.1.8`
+- [x] Give the Dell a fixed IP: reserve `192.168.1.8` for its Wi-Fi MAC address in the router (DHCP reservation)
+- [x] Stop the laptop sleeping when the lid closes. By default `systemd-logind` suspends on lid close, which takes the server offline. Until then, keep the lid open.
 ### Lesson 1: Networking basics and the first SSH login
 
 #### Definitions
@@ -4462,6 +4462,7 @@ Things already found that we'll handle here:
 - [x] Stop the laptop sleeping when the lid closes: `/etc/systemd/logind.conf.d/10-server-lid.conf` sets all three lid actions to `ignore` (Dec 10).
 - [x] Fix the boot delay from the unplugged Ethernet port (netplan `optional: true`). Done early: boot ~2 min → ~4 s.
 - [ ] The Wi-Fi password is saved in plain text in `/etc/netplan/*.yaml`. Never copy that file into this public repo, a chat or a screenshot. Show it with `sudo grep -v password` instead.
+- [ ] The Dell's public IPv6 address is EUI-64, so it contains the MAC. Turn on `ipv6-privacy: true` in netplan in Lesson 4.
 - [x] Ethernet `enp2s0` removed from netplan, and dracut's catch-all `zzzz-dracut-default.network` masked (fix for the apt wait-online timeout). So a plugged-in cable gets no IP until I add `enp2s0` back to netplan with `dhcp4: true`. Leave out `optional: true` if Ethernet becomes the main connection. With `optional: true` and no cable, the apt timeout comes back.
 
 ### Fix: boot delay from the unplugged Ethernet port
@@ -6725,7 +6726,7 @@ Inspiration from home lab setups. Revisit after Phase 4, once I know what the ha
 
 - Docker dashboard: Arcane or Portainer (web UI for containers)
 - Monitoring: Prometheus + Grafana (Phase 6)
-- Safe remote access: Tailscale (private VPN, no port forwarding needed)
+- Safe remote access: Tailscale (private VPN, no port forwarding needed). Moved into the roadmap as Phase 2, Lesson 7.
 - Network ad blocker: Pi-hole
 - Personal cloud / media: Nextcloud, Jellyfin, Navidrome
 - Virtualization: Proxmox VE (needs plenty of RAM, replaces Ubuntu as the base OS)
